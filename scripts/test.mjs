@@ -6,7 +6,7 @@
  * (already a dev dependency) transpiles each `tests/*.test.ts` into
  * `.test-build/` first, then `node --test` runs the transpiled output.
  *
- * `@omadia/orchestrator` is a TEST-ONLY dependency: `tests/odooCore.test.ts`
+ * `@idaria/orchestrator` is a TEST-ONLY dependency: `tests/odooCore.test.ts`
  * exercises the odoo<->orchestrator `turnContext` integration point, but the
  * package itself never depends on orchestrator at runtime (see
  * `peerDependencies` in package.json, which does not list it). It's linked
@@ -46,7 +46,7 @@ await build({
   target: 'node20',
   sourcemap: 'inline',
   logLevel: 'error',
-  external: ['@omadia/integration-odoo', '@omadia/plugin-api', '@omadia/orchestrator'],
+  external: ['@idaria/integration-odoo', '@idaria/plugin-api', '@idaria/orchestrator'],
 });
 
 const built = readdirSync(outDir)

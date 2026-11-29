@@ -1,5 +1,5 @@
 /**
- * @omadia/integration-odoo — public surface.
+ * @idaria/integration-odoo — public surface.
  *
  * This barrel re-exports the concrete classes + types the middleware kernel
  * currently constructs directly. The plugin's `plugin.ts` entry point (wired

@@ -1,6 +1,6 @@
 /**
  * `odoo.schema@1` — the Odoo schema this integration can read, for kernel
- * consumers that need it before any chat has touched a model (byte5ai/omadia
+ * consumers that need it before any chat has touched a model (byte5ai/idaria
  * field classification, #1630 follow-up: suggestions right after activation).
  *
  * Schema only. `listModels()` is the read whitelist (no network call) plus

@@ -9,7 +9,7 @@ import {
   readString,
 } from '../src/configValues.js';
 
-// byte5ai/omadia#1478 — typed values (new installs) and legacy strings
+// byte5ai/idaria#1478 — typed values (new installs) and legacy strings
 // (installs configured before 0.2.2) must both read correctly, and an
 // unreadable value must be reported instead of silently defaulted.
 

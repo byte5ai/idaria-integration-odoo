@@ -1,10 +1,10 @@
 <div align="center">
 
-# @omadia/integration-odoo
+# @idaria/integration-odoo
 
-### Read-only Odoo JSON-RPC layer for omadia's agents, plus company-enrichment via OpenRegister / NorthData.
+### Read-only Odoo JSON-RPC layer for idaria's agents, plus company-enrichment via OpenRegister / NorthData.
 
-An **Odoo** integration for [omadia](https://github.com/byte5ai/omadia).
+An **Odoo** integration for [idaria](https://github.com/byte5ai/idaria).
 Publishes the `odoo.client`, `odoo.cache` and `odoo.enrich` services and
 contributes the native `enrich_company` tool.
 
@@ -36,7 +36,7 @@ and a per-plugin request budget, which the clients wait out on
 private-CA or self-signed certificate, add that certificate on the host with
 `NODE_EXTRA_CA_CERTS`; verification stays on. **LOCAL USE ONLY:** never
 disable TLS verification host-wide on a hosted instance. A per-plugin trust
-option on `ctx.http` is proposed in byte5ai/omadia#2381.
+option on `ctx.http` is proposed in byte5ai/idaria#2381.
 
 This package is a pure integration layer — no user-facing setup beyond Odoo
 connection credentials (see [`manifest.yaml`](manifest.yaml) for the full
@@ -51,8 +51,8 @@ npm run build        # tsc
 npm test             # esbuild-transpile tests/ → node --test
 ```
 
-`@omadia/plugin-api` is a **peer dependency**, provided by the omadia host at
-runtime. `@omadia/orchestrator` is linked as a **test-only** dependency —
+`@idaria/plugin-api` is a **peer dependency**, provided by the idaria host at
+runtime. `@idaria/orchestrator` is linked as a **test-only** dependency —
 `tests/odooCore.test.ts` exercises the odoo↔orchestrator `turnContext`
 integration point, but the package itself never depends on orchestrator (it
 is not in `peerDependencies`). For local dev, `tsconfig.json` maps both to

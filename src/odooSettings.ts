@@ -1,4 +1,4 @@
-import type { PluginContext } from '@omadia/plugin-api';
+import type { PluginContext } from '@idaria/plugin-api';
 
 import {
   readBoolean,
@@ -26,7 +26,7 @@ export interface OdooConnectionSettings {
  * vault, the rest from the setup fields. Shared by `activate()` and
  * `verifyConnection()` so the probe checks exactly the connection the tools
  * use. Reads typed and legacy string values the same way the rest of the
- * plugin does (`configValues.ts`, omadia#1478); `warn` receives the message
+ * plugin does (`configValues.ts`, idaria#1478); `warn` receives the message
  * for a value it cannot read. Throws when a required field is missing;
  * `odoo_db` is optional (left empty, the client discovers it).
  */

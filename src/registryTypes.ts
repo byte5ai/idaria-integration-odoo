@@ -4,7 +4,7 @@
  * kernel `EntityIngest` rows for the provider's own entity system
  * (ADR 0167). They are not kernel types: the kernel graph has no company,
  * person, relation or financial-snapshot write methods (removed with the
- * KG-ACL refactor, byte5ai/omadia#120).
+ * KG-ACL refactor, byte5ai/idaria#120).
  */
 
 import { createHash } from 'node:crypto';

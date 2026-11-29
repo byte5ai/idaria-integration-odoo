@@ -1,4 +1,4 @@
-import type { PluginConnectionVerdict, PluginContext } from '@omadia/plugin-api';
+import type { PluginConnectionVerdict, PluginContext } from '@idaria/plugin-api';
 
 import {
   createAuthStatusReporter,
@@ -61,7 +61,7 @@ import {
 } from './odooSchema.js';
 
 /**
- * @omadia/integration-odoo — plugin entry point.
+ * @idaria/integration-odoo — plugin entry point.
  *
  * `kind: integration`. Exposes two things to the kernel on activate():
  *   - `odoo.client`    OdooClient (JSON-RPC wrapper, UID-cached, maxBytes-capped)
@@ -96,8 +96,8 @@ export const ODOO_CACHE_SERVICE_NAME = 'odoo.cache';
 export const ODOO_ENRICH_SERVICE_NAME = 'odoo.enrich';
 export { ODOO_SCHEMA_SERVICE_NAME };
 // Phase 5B M3+M4: the accounting + HR sub-agents were extracted from the
-// kernel into their own packages (`@omadia/agent-odoo-accounting`,
-// `@omadia/agent-odoo-hr`) and consume their `odoo_execute` scope-locked
+// kernel into their own packages (`@idaria/agent-odoo-accounting`,
+// `@idaria/agent-odoo-hr`) and consume their `odoo_execute` scope-locked
 // tool through these services. Without them published, the sub-agent
 // plugins fail to activate with "required service ... not published".
 export const ODOO_EXECUTE_TOOL_ACCOUNTING_SERVICE_NAME =
@@ -123,7 +123,7 @@ export interface OdooPluginHandle {
 }
 
 /**
- * omadia#1453 — optional connection probe, called by the kernel (plugin-api
+ * idaria#1453 — optional connection probe, called by the kernel (plugin-api
  * >= 1.35.0) after every activation and from the operator-triggered verify
  * endpoint. One fresh `common.authenticate`: accepted ⇒ `connected`;
  * `authenticate → false` / HTTP 401 ⇒ `rejected`; anything else ⇒
@@ -144,7 +144,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   const settings = await readOdooConnectionSettings(ctx, warn);
   const { url, db, login, maxBytes, insecureTls } = settings;
 
-  // omadia#1453 — a key Odoo stops accepting while we run (revoked or
+  // idaria#1453 — a key Odoo stops accepting while we run (revoked or
   // expired upstream) surfaces on the store badge + tool gate at the first
   // real call, instead of only as tool text in a chat turn.
   if (insecureTls) warn(INSECURE_TLS_RETIRED_WARNING);
@@ -199,7 +199,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   );
 
   // Phase 6: publish the fully-assembled per-scope agent toolkits
-  // (`query_graph` + `odoo_execute`) so the @omadia/agent-odoo-{hr,accounting}
+  // (`query_graph` + `odoo_execute`) so the @idaria/agent-odoo-{hr,accounting}
   // plugins become thin consumers instead of each re-building the graph-lookup
   // tool + service-wiring boilerplate. `knowledgeGraph` is guaranteed present
   // by this plugin's manifest `requires`. If it is somehow absent we skip
@@ -263,7 +263,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   }
 
   // `odoo.schema@1` — whitelist + fields_get (with `relation`) for kernel
-  // consumers that need the schema before a chat touched a model (omadia
+  // consumers that need the schema before a chat touched a model (idaria
   // field classification). Same whitelist + red-line stripping as the tools.
   const disposeSchema = ctx.services.provide<OdooSchemaService>(
     ODOO_SCHEMA_SERVICE_NAME,

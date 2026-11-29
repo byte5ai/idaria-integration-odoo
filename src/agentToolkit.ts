@@ -2,7 +2,7 @@
  * Odoo agent-toolkit factory.
  *
  * Phase 6: de-duplicates the near-identical `activate()` bodies that the
- * `@omadia/agent-odoo-hr` and `@omadia/agent-odoo-accounting` plugins used to
+ * `@idaria/agent-odoo-hr` and `@idaria/agent-odoo-accounting` plugins used to
  * carry. Both packages independently fetched the scoped `odoo.executeTool.*`
  * service, fetched `knowledgeGraph`, built a `createGraphLookupTool(scope)`
  * wrapper, and returned `{ tools: [graphLookup, executeTool] }` — ~95%
@@ -15,12 +15,12 @@
  *
  *   const toolkit = ctx.services.get<OdooAgentToolkit>('odoo.agentToolkit.hr');
  *
- * The graphLookup tool comes from `@omadia/verifier` — a harness-provided peer
+ * The graphLookup tool comes from `@idaria/verifier` — a harness-provided peer
  * that the agents already depended on. Moving the construction here is what
  * lets the agent packages drop the dependency on it entirely.
  */
 
-import { createGraphLookupTool } from '@omadia/verifier';
+import { createGraphLookupTool } from '@idaria/verifier';
 
 import type { LocalSubAgentTool } from './kernel-types.js';
 import type { OdooScope } from './odooCore.js';

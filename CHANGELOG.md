@@ -1,10 +1,20 @@
 # Changelog
 
+## 0.8.0
+
+<!-- rebrand-keep:start -->
+### Product rename omadia -> idaria
+
+- The plugin id is now `@idaria/integration-odoo` (was `@omadia/integration-odoo`). Hard cut, no alias for the old id. Consumers that name it (`depends_on`, `requires`, `service_types.from`) must use the new id.
+- Dev/peer dependencies moved from `@omadia/{plugin-api,verifier,orchestrator}` to `@idaria/*`; `tsconfig` paths and the test bundle externals follow.
+<!-- rebrand-keep:end -->
+- Unchanged: services (`odoo.client`, `odoo.cache`, `odoo.schema`, `odoo.enrich`, `odoo.agentToolkit.*`), tools, setup fields, behaviour.
+
 ## 0.7.0
 
 ### `enrich_company` writes through `ingestEntities` (#13)
 
-- OpenRegister and NorthData results were written through `graph.ingestCompanies`, `ingestPersons`, `ingestCompanyRelations` and `ingestFinancialSnapshots`. The kernel has none of them (gone with the KG-ACL refactor, byte5ai/omadia#120), and the bounded `knowledgeGraph@1` service a plugin gets exposes only the contract methods (ADR 0044). The first `enrich_company` call with a provider switched on failed with `ingestCompanies is not a function`.
+- OpenRegister and NorthData results were written through `graph.ingestCompanies`, `ingestPersons`, `ingestCompanyRelations` and `ingestFinancialSnapshots`. The kernel has none of them (gone with the KG-ACL refactor, byte5ai/idaria#120), and the bounded `knowledgeGraph@1` service a plugin gets exposes only the contract methods (ADR 0044). The first `enrich_company` call with a provider switched on failed with `ingestCompanies is not a function`.
 - The company and its persons are now `ingestEntities` rows in the provider's own entity system (`src/registryGraph.ts`): `openregister:company:<id>` / `northdata:company:<register key>` and `<system>:person:<synthetic id>`. `permissions.graph.entity_systems` declares `openregister` and `northdata` next to `odoo` (ADR 0167); registry data never lands in `odoo`.
 - The contract has no edge write, so managers, shareholders and successors are kept as entity-id references in the company's extras (`managers`, `shareholders`, `successors`).
 - Financial snapshots are no longer written: a fact needs a source turn (`FactIngest.sourceTurnId`), which a tool call does not have. The fiscal years stay on the company (`financialYears`) and in the tool's answer.
@@ -13,15 +23,15 @@
 
 ### Odoo requests go through `ctx.http`; the private TLS bypass is gone (#10)
 
-- With `ODOO_INSECURE_TLS` / `odoo_insecure_tls` the client sent every Odoo request through its own `undici` agent (`rejectUnauthorized: false`), past the kernel's plugin egress check (S3b, byte5ai/omadia#2152; residual in S3c). Without it, it used the global `fetch`.
+- With `ODOO_INSECURE_TLS` / `odoo_insecure_tls` the client sent every Odoo request through its own `undici` agent (`rejectUnauthorized: false`), past the kernel's plugin egress check (S3b, byte5ai/idaria#2152; residual in S3c). Without it, it used the global `fetch`.
 - The Odoo client, the connection probe, `OdooClient.fromContext` and the OpenRegister / NorthData clients now send every request through `ctx.http` (`src/odooHttp.ts`): the manifest allow-list (`$config.odoo_url`), the room's host prohibitions and the model-endpoint block apply. A host without `ctx.http` fails activation instead of falling back to a path the kernel cannot see. `OdooClient.fromConfig` (no plugin context) keeps the global `fetch`, which the egress guard checks.
 - `ctx.http` allows 60 requests per plugin and minute. A request it refuses with `HttpRateLimitError` waits and is sent again (5 s, 10 s, 20 s, 30 s), so a busy turn slows down instead of failing. The entity sync has its own client, paced at 40 requests per minute, so a run leaves part of the budget to chat tools and the consumer plugins.
-- `odoo_insecure_tls` is retired: it has no effect and logs a warning at activation. A private-CA or self-signed Odoo certificate is trusted on the host with `NODE_EXTRA_CA_CERTS` (verification stays on). Disabling verification is LOCAL USE ONLY and never set on a hosted instance. A per-plugin, operator-set trust option for `ctx.http` is proposed in byte5ai/omadia#2381.
+- `odoo_insecure_tls` is retired: it has no effect and logs a warning at activation. A private-CA or self-signed Odoo certificate is trusted on the host with `NODE_EXTRA_CA_CERTS` (verification stays on). Disabling verification is LOCAL USE ONLY and never set on a hosted instance. A per-plugin, operator-set trust option for `ctx.http` is proposed in byte5ai/idaria#2381.
 - `undici` is no longer a dependency.
 
 ## 0.6.1
 
-- Manifest: `permissions.graph.entity_systems: ["odoo"]` (ADR 0167, byte5ai/omadia#2242). The kernel holds this plugin's `knowledgeGraph@1` entity and fact writes to its declared systems; the entity sync writes only `odoo` entities. Without the declaration the kernel logs a `[security-audit]` warning now and refuses the writes once the ADR 0167 transition ends (byte5ai/omadia#2244). Kernels before ADR 0167 strip `odoo` from the list, so the plugin still runs there unchanged.
+- Manifest: `permissions.graph.entity_systems: ["odoo"]` (ADR 0167, byte5ai/idaria#2242). The kernel holds this plugin's `knowledgeGraph@1` entity and fact writes to its declared systems; the entity sync writes only `odoo` entities. Without the declaration the kernel logs a `[security-audit]` warning now and refuses the writes once the ADR 0167 transition ends (byte5ai/idaria#2244). Kernels before ADR 0167 strip `odoo` from the list, so the plugin still runs there unchanged.
 
 ## 0.6.0
 
@@ -33,7 +43,7 @@ Spec 2042 plugin boundary.
 
 ## 0.5.0
 
-Relation pre-fetch for the privacy field classification (byte5ai/omadia#1630
+Relation pre-fetch for the privacy field classification (byte5ai/idaria#1630
 follow-up). Until now the kernel only learned a field's relation once a chat
 had read that model, so the `/admin/privacy-fields` suggestions stayed empty
 after activation.
@@ -90,7 +100,7 @@ Follow-ups to the optional `odoo_db` (0.4.0):
 
 ## 0.3.0
 
-- Report rejected Odoo credentials to the operator (omadia#1453). A wrong,
+- Report rejected Odoo credentials to the operator (idaria#1453). A wrong,
   revoked or expired `odoo_api_key` used to activate cleanly and show
   "Active · configured" until a chat turn failed.
   - New optional export `verifyConnection(ctx)` from the plugin entry. The
@@ -113,13 +123,13 @@ Follow-ups to the optional `odoo_db` (0.4.0):
     `checkCredentials()` forces a fresh authenticate. Both are documented in
     `INTEGRATION.md`.
 - `compat.core` is unchanged (`>=1.0 <2.0`). The new code imports only types
-  from `@omadia/plugin-api`, and an older host ignores the `verifyConnection`
+  from `@idaria/plugin-api`, and an older host ignores the `verifyConnection`
   export. A local build now needs plugin-api 1.35.0 types in the sibling
   `odoo-bot` checkout.
 
 ## 0.2.2
 
-- Type the setup fields (byte5ai/omadia#1478). `odoo_url`, `openregister_base_url`
+- Type the setup fields (byte5ai/idaria#1478). `odoo_url`, `openregister_base_url`
   and `northdata_base_url` are `url` (the host rejects non-http(s) values at
   install), the five on/off switches are `boolean` (checkboxes, real YAML
   `false` defaults), sizes/intervals/TTLs are `integer`, and
@@ -134,9 +144,9 @@ Follow-ups to the optional `odoo_db` (0.4.0):
 ## 0.2.1
 
 - Declare the provider/consumer capability contract for the odoo retirement
-  (omadia#839). Adds `entityRefBus@^1` to `requires:` (kernel-published via the
+  (idaria#839). Adds `entityRefBus@^1` to `requires:` (kernel-published via the
   knowledge-graph plugins, activate() throws without it) — retiring the
-  `@omadia/integration-odoo` row in `STANDALONE_LEGACY_SERVICE_GRANTS_2026_08_20`
+  `@idaria/integration-odoo` row in `STANDALONE_LEGACY_SERVICE_GRANTS_2026_08_20`
   — and declares the plugin-scoped services this integration publishes under
   `provides:` (`odoo.client`, `odoo.cache`, `odoo.agentToolkit.hr`,
   `odoo.agentToolkit.accounting`, `odoo.enrich`) so the odoo sub-agents can

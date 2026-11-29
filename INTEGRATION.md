@@ -1,4 +1,4 @@
-# `@omadia/integration-odoo` — Integration Surface
+# `@idaria/integration-odoo` — Integration Surface
 
 **Source of truth for Builder-Agents that depend on this plugin.** Read this
 before writing cross-integration code. The Builder-Boilerplate's CLAUDE.md
@@ -39,23 +39,23 @@ interface OdooSchemaService {
 }
 ```
 
-No record is read through this service. The omadia kernel's privacy field
+No record is read through this service. The idaria kernel's privacy field
 classification uses it to list relation fields (and what they point to) as
 soon as the integration is activated.
 
 ## Consumption Pattern
 
-Plugin must declare `@omadia/integration-odoo` in `manifest.yaml`'s
+Plugin must declare `@idaria/integration-odoo` in `manifest.yaml`'s
 `depends_on`. Then in `activate()`:
 
 ```typescript
-import type { OdooClient, OdooResponseCache } from '@omadia/integration-odoo';
+import type { OdooClient, OdooResponseCache } from '@idaria/integration-odoo';
 
 const odoo = ctx.services.get<OdooClient>('odoo.client');
 if (!odoo) {
   throw new Error(
     'odoo.client unavailable — ensure depends_on includes ' +
-    '"@omadia/integration-odoo" and the integration is installed/active',
+    '"@idaria/integration-odoo" and the integration is installed/active',
   );
 }
 
@@ -64,7 +64,7 @@ const cache = ctx.services.get<OdooResponseCache>('odoo.cache');
 ```
 
 `peerDependencies` in `package.json` must include
-`"@omadia/integration-odoo": "*"` so the type import resolves.
+`"@idaria/integration-odoo": "*"` so the type import resolves.
 
 ## `OdooClient` API — verbatim
 
@@ -113,7 +113,7 @@ class OdooClientError extends Error {
 ```
 
 An auth rejection on the shared client is also reported by this integration
-itself through `ctx.status` (omadia#1453), so the store badge and the tool
+itself through `ctx.status` (idaria#1453), so the store badge and the tool
 gate show a revoked key without a chat turn. Consumers do not need to report
 it again.
 
@@ -194,7 +194,7 @@ journals, departments, currencies). The cache list (`CACHEABLE`) is
 maintained inside the integration plugin; treat it as opaque.
 
 ```typescript
-import type { CacheLookupKey } from '@omadia/integration-odoo';
+import type { CacheLookupKey } from '@idaria/integration-odoo';
 
 const cache = ctx.services.get<OdooResponseCache>('odoo.cache');
 const key: CacheLookupKey = {

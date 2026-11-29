@@ -78,7 +78,7 @@ export interface LocalSubAgentToolSpec {
 
 /**
  * Privacy-Shield v3 (stable-id tokenization) — tool-side PII field
- * annotation. Mirror of `@omadia/plugin-api`'s `ToolPIIField`; kept in
+ * annotation. Mirror of `@idaria/plugin-api`'s `ToolPIIField`; kept in
  * this kernel-types file so `integration-odoo` stays free of a direct
  * dependency on the harness package, like every other type here.
  *

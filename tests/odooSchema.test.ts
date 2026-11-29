@@ -1,15 +1,15 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { EntityRefBus } from '@omadia/plugin-api';
+import { EntityRefBus } from '@idaria/plugin-api';
 import {
   ALLOWED_MODELS,
   createOdooSchemaService,
   OdooClientError,
   OdooSchemaError,
   parseFieldsGet,
-} from '@omadia/integration-odoo';
-import type { OdooClient } from '@omadia/integration-odoo';
-import { turnContext } from '@omadia/orchestrator';
+} from '@idaria/integration-odoo';
+import type { OdooClient } from '@idaria/integration-odoo';
+import { turnContext } from '@idaria/orchestrator';
 
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
