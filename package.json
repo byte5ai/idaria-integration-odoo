@@ -1,6 +1,6 @@
 {
-  "name": "@omadia/integration-odoo",
-  "version": "0.7.0",
+  "name": "@idaria/integration-odoo",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -11,7 +11,7 @@
       "default": "./dist/index.js"
     }
   },
-  "description": "Odoo integration for Omadia \u2014 OdooClient + OdooToolkit factory + per-scope agent-toolkit services + generic read-only tools (odoo_query/odoo_describe/odoo_version) + OdooEntitySync + NorthData/OpenRegister company-enrichment providers + enrich_company tool. Ships as a kind:integration plugin; publishes 'odoo.client', 'odoo.cache', 'odoo.enrich', 'odoo.agentToolkit.*' services.",
+  "description": "Odoo integration for idaria \u2014 OdooClient + OdooToolkit factory + per-scope agent-toolkit services + generic read-only tools (odoo_query/odoo_describe/odoo_version) + OdooEntitySync + NorthData/OpenRegister company-enrichment providers + enrich_company tool. Ships as a kind:integration plugin; publishes 'odoo.client', 'odoo.cache', 'odoo.enrich', 'odoo.agentToolkit.*' services.",
   "license": "MIT",
   "scripts": {
     "build": "tsc",
@@ -21,8 +21,8 @@
     "test": "node scripts/test.mjs"
   },
   "peerDependencies": {
-    "@omadia/plugin-api": "*",
-    "@omadia/verifier": "*",
+    "@idaria/plugin-api": "*",
+    "@idaria/verifier": "*",
     "zod": "^3.25.76"
   },
   "devDependencies": {
@@ -30,17 +30,17 @@
     "@types/node": "^25.6.0",
     "zod": "^3.25.76",
     "esbuild": "^0.24.0",
-    "@omadia/plugin-api": "file:../odoo-bot/middleware/packages/plugin-api",
-    "@omadia/orchestrator": "file:../odoo-bot/middleware/packages/harness-orchestrator",
-    "@omadia/verifier": "file:../odoo-bot/middleware/packages/harness-verifier"
+    "@idaria/plugin-api": "file:../odoo-bot/middleware/packages/plugin-api",
+    "@idaria/orchestrator": "file:../odoo-bot/middleware/packages/harness-orchestrator",
+    "@idaria/verifier": "file:../odoo-bot/middleware/packages/harness-verifier"
   },
   "engines": {
     "node": ">=20"
   },
-  "homepage": "https://github.com/byte5ai/omadia-integration-odoo",
+  "homepage": "https://github.com/byte5ai/idaria-integration-odoo",
   "repository": {
     "type": "git",
-    "url": "https://github.com/byte5ai/omadia-integration-odoo.git"
+    "url": "https://github.com/byte5ai/idaria-integration-odoo.git"
   },
   "allowScripts": {
     "esbuild@0.24.2": true

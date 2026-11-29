@@ -11,15 +11,15 @@
  * stopped being the source of truth when the packages were split into their
  * own repositories, and is now archived. A repo that cannot build its own
  * artifact is a repo whose releases keep flowing through a tree nobody edits
- * any more; that is exactly how @omadia/integration-odoo ended up published from a commit
+ * any more; that is exactly how @idaria/integration-odoo ended up published from a commit
  * that lived only on a frozen branch.
  *
  * ## It does NOT bundle
  *
- * Plain `tsc` output ships as-is. `omadia-channel-telegram` esbuild-bundles
- * because it pulls in dependencies the Omadia host does not ship; this package
+ * Plain `tsc` output ships as-is. `idaria-channel-telegram` esbuild-bundles
+ * because it pulls in dependencies the idaria host does not ship; this package
  * resolves everything through host-provided peers, and every published
- * @omadia/integration-odoo release so far shipped unbundled. Bundling would change dependency
+ * @idaria/integration-odoo release so far shipped unbundled. Bundling would change dependency
  * resolution for something already installed in production, which is not a
  * decision a packaging script should make on its own.
  *

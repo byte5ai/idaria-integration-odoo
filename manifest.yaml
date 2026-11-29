@@ -1,16 +1,16 @@
 schema_version: "1"
 
 identity:
-  id: "@omadia/integration-odoo"
+  id: "@idaria/integration-odoo"
   name: "Odoo Connector"
-  version: "0.7.0"
+  version: "0.8.0"
   kind: "integration"
   domain: "odoo"
   description: "Gemeinsamer Odoo-JSON-RPC-Layer (read-only) für alle Odoo-Konsumenten + Handelsregister-Enrichment (OpenRegister / NorthData). Publishes kernel-Services 'odoo.client' (OdooClient), 'odoo.cache' (OdooResponseCache), 'odoo.schema' (OdooSchemaService: whitelisted models + fields_get incl. relation), 'odoo.enrich' (CompanyEnrichmentProvider) + per-Scope Agent-Toolkits 'odoo.agentToolkit.{accounting,hr}' (query_graph + odoo_execute); contributes den native `odoo_version`-Tool und — optional via odoo_generic_read_enabled — die generischen Read-Tools `odoo_query` / `odoo_describe` sowie `enrich_company` via ctx.tools.register."
   authors:
     - name: "byte5 GmbH"
-      email: "info@omadia.ai"
-      url: "https://omadia.ai"
+      email: "info@idaria.ai"
+      url: "https://idaria.ai"
   license: "MIT"
   categories:
     - "integration"
@@ -23,7 +23,7 @@ compat:
 lifecycle:
   entry: "dist/plugin.js"
 
-# S+8 sub-commit 2b: depends on @omadia/knowledge-graph for the
+# S+8 sub-commit 2b: depends on @idaria/knowledge-graph for the
 # `knowledgeGraph` capability (consumed by OdooEntitySync,
 # NorthDataIngest, OpenRegisterIngest). The CapabilityResolver enforces
 # provider-before-consumer activation order — without this `requires:`
@@ -31,13 +31,13 @@ lifecycle:
 # `ctx.services.get<KnowledgeGraph>('knowledgeGraph')` lookup would fail.
 requires:
   - "knowledgeGraph@^1"
-  # omadia#839 — `createOdooExecuteTool` resolves the kernel entity-ref bus
+  # idaria#839 — `createOdooExecuteTool` resolves the kernel entity-ref bus
   # via `ctx.services.get('entityRefBus')` and activate() throws when it is
   # absent, so it is a hard prerequisite. It is declared under `provides:` by
-  # the knowledge-graph plugins (`@omadia/knowledge-graph-inmemory` / `-neon`)
+  # the knowledge-graph plugins (`@idaria/knowledge-graph-inmemory` / `-neon`)
   # — the same plugins that provide `knowledgeGraph@^1` above — so a
   # `requires:` edge resolves and is co-satisfied with the existing KG
-  # dependency. This retires the `@omadia/integration-odoo` row in
+  # dependency. This retires the `@idaria/integration-odoo` row in
   # `STANDALONE_LEGACY_SERVICE_GRANTS_2026_08_20`.
   - "entityRefBus@^1"
 
@@ -121,7 +121,7 @@ setup:
     - key: "odoo_insecure_tls"
       type: "boolean"
       label: "TLS-Verifizierung deaktivieren (stillgelegt)"
-      help: "Stillgelegt seit 0.7.0, ohne Wirkung (integration-odoo#10): alle Odoo-Requests laufen über ctx.http mit TLS-Prüfung. Für ein Odoo mit privatem CA- oder selbstsigniertem Zertifikat das Zertifikat auf dem Host per NODE_EXTRA_CA_CERTS hinterlegen. Ein Schalter pro Plugin ist im Kernel angefragt (byte5ai/omadia#2381)."
+      help: "Stillgelegt seit 0.7.0, ohne Wirkung (integration-odoo#10): alle Odoo-Requests laufen über ctx.http mit TLS-Prüfung. Für ein Odoo mit privatem CA- oder selbstsigniertem Zertifikat das Zertifikat auf dem Host per NODE_EXTRA_CA_CERTS hinterlegen. Ein Schalter pro Plugin ist im Kernel angefragt (byte5ai/idaria#2381)."
       required: false
       default: false
 
@@ -259,7 +259,7 @@ permissions:
   graph:
     reads: []
     writes: []
-    # ADR 0167 (byte5ai/omadia#2242): the kernel holds this plugin's
+    # ADR 0167 (byte5ai/idaria#2242): the kernel holds this plugin's
     # knowledgeGraph@1 entity and fact writes to the systems named here.
     # `odoo` is the entity sync; `openregister` / `northdata` hold the
     # company and person nodes `enrich_company` writes (integration-odoo#13).
@@ -326,10 +326,10 @@ capabilities:
     description: "Look up company registry data (OpenRegister / NorthData)."
     side_effects: "read"
 
-# omadia#839 — declare the plugin-scoped services this integration publishes
+# idaria#839 — declare the plugin-scoped services this integration publishes
 # via `ctx.services.provide(...)` at activate. This is the PROVIDER half of the
-# odoo retirement: it lets the consumer agents (`@omadia/agent-odoo-hr`,
-# `@omadia/agent-odoo-accounting`) declare the matching names under `requires:`
+# odoo retirement: it lets the consumer agents (`@idaria/agent-odoo-hr`,
+# `@idaria/agent-odoo-accounting`) declare the matching names under `requires:`
 # and have the capability resolver resolve the edge + order this integration
 # first. Each name below is backed by a real `ctx.services.provide` call in
 # `src/plugin.ts` — `odoo.client`/`odoo.cache` unconditionally, the per-scope
@@ -343,7 +343,7 @@ provides:
   - "odoo.agentToolkit.hr@1"
   - "odoo.agentToolkit.accounting@1"
   - "odoo.enrich@1"
-  # byte5ai/omadia#1630 follow-up — schema only (whitelisted models, the
+  # byte5ai/idaria#1630 follow-up — schema only (whitelisted models, the
   # tools that read them, fields_get incl. `relation`; red-line fields left
   # out). The kernel's privacy field classification reads it so suggestions
   # exist right after activation, before any chat touched a model.
@@ -358,9 +358,9 @@ provides:
 service_types:
   - service: "odoo.client"
     type:
-      from: "@omadia/integration-odoo"
+      from: "@idaria/integration-odoo"
       name: "OdooClient"
   - service: "odoo.cache"
     type:
-      from: "@omadia/integration-odoo"
+      from: "@idaria/integration-odoo"
       name: "OdooResponseCache"

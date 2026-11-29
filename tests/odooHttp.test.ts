@@ -1,22 +1,22 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readdirSync, readFileSync } from 'node:fs';
-import type { PluginContext } from '@omadia/plugin-api';
+import type { PluginContext } from '@idaria/plugin-api';
 import {
   OdooClient,
   verifyOdooConnection,
   odooFetchFromContext,
   withMinInterval,
   withRateLimitRetry,
-} from '@omadia/integration-odoo';
+} from '@idaria/integration-odoo';
 
-// byte5ai/omadia-integration-odoo#10: with ODOO_INSECURE_TLS the client sent
+// byte5ai/idaria-integration-odoo#10: with ODOO_INSECURE_TLS the client sent
 // every request through its own undici dispatcher, past the kernel's egress
 // check. Every Odoo request now goes through ctx.http.
 
 class HttpRateLimitError extends Error {
   constructor() {
-    super("plugin '@omadia/integration-odoo' exceeded its per-minute HTTP request budget");
+    super("plugin '@idaria/integration-odoo' exceeded its per-minute HTTP request budget");
     this.name = 'HttpRateLimitError';
   }
 }

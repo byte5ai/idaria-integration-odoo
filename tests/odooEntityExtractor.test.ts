@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { extractOdooEntityRefs } from '@omadia/integration-odoo';
+import { extractOdooEntityRefs } from '@idaria/integration-odoo';
 
 describe('extractOdooEntityRefs', () => {
   it('extracts refs from search_read records with name fallback to display_name', () => {

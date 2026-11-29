@@ -1,9 +1,9 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { NorthDataIngest, OpenRegisterIngest } from '@omadia/integration-odoo';
+import { NorthDataIngest, OpenRegisterIngest } from '@idaria/integration-odoo';
 
-// byte5ai/omadia-integration-odoo#13: enrich_company wrote through
+// byte5ai/idaria-integration-odoo#13: enrich_company wrote through
 // graph.ingestCompanies / ingestPersons / ingestCompanyRelations /
 // ingestFinancialSnapshots, which the kernel no longer has. A plugin gets the
 // bounded knowledgeGraph@1 service (ADR 0044): the contract methods only, with

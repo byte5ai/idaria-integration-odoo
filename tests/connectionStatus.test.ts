@@ -1,14 +1,14 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import type { PluginActionStatus, PluginContext } from '@omadia/plugin-api';
+import type { PluginActionStatus, PluginContext } from '@idaria/plugin-api';
 import {
   OdooClient,
   OdooClientError,
   createAuthStatusReporter,
   verifyConnection,
   verifyOdooConnection,
-} from '@omadia/integration-odoo';
-import type { OdooProbeClientFactory } from '@omadia/integration-odoo';
+} from '@idaria/integration-odoo';
+import type { OdooProbeClientFactory } from '@idaria/integration-odoo';
 
 // --- fixtures ----------------------------------------------------------------
 
@@ -113,7 +113,7 @@ const EXEC_REQ = {
 
 // --- verifyConnection ----------------------------------------------------------
 
-describe('verifyConnection (omadia#1453)', () => {
+describe('verifyConnection (idaria#1453)', () => {
   it('is exported from the plugin entry', () => {
     assert.equal(typeof verifyConnection, 'function');
   });
@@ -218,7 +218,7 @@ function clientWith(fetchImpl: typeof fetch, status: ReturnType<typeof recording
   });
 }
 
-describe('call-time auth status reporting (omadia#1453)', () => {
+describe('call-time auth status reporting (idaria#1453)', () => {
   it('authenticate → false on a real call ⇒ reports error, still throws the 401', async () => {
     const rec = recordingStatus();
     const { fetchImpl } = fakeFetch(authenticateReturns(false));

@@ -1,7 +1,7 @@
-import type { PluginContext } from '@omadia/plugin-api';
+import type { PluginContext } from '@idaria/plugin-api';
 
 /**
- * The plugin's network path (byte5ai/omadia-integration-odoo#10).
+ * The plugin's network path (byte5ai/idaria-integration-odoo#10).
  *
  * Every Odoo, OpenRegister and NorthData request goes through `ctx.http`: the kernel checks it against
  * the manifest's `permissions.network.outbound` (`$config.odoo_url`), the
@@ -115,6 +115,6 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
  * `NODE_EXTRA_CA_CERTS` on the host, which keeps verification on.
  */
 export const INSECURE_TLS_RETIRED_WARNING =
-  '[odoo] odoo_insecure_tls is set but no longer disables TLS verification (byte5ai/omadia-integration-odoo#10). ' +
+  '[odoo] odoo_insecure_tls is set but no longer disables TLS verification (byte5ai/idaria-integration-odoo#10). ' +
   'To reach an Odoo with a private-CA or self-signed certificate, add that certificate to the host with ' +
   'NODE_EXTRA_CA_CERTS (verification stays on).';

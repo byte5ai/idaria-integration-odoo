@@ -2,9 +2,9 @@ import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 
-// ADR 0167 (byte5ai/omadia#2242): the kernel holds a plugin's knowledgeGraph@1
+// ADR 0167 (byte5ai/idaria#2242): the kernel holds a plugin's knowledgeGraph@1
 // entity and fact writes to permissions.graph.entity_systems. Once the
-// transition ends (byte5ai/omadia#2244) an undeclared plugin cannot write.
+// transition ends (byte5ai/idaria#2244) an undeclared plugin cannot write.
 describe('manifest graph entity systems', () => {
   const manifest = readFileSync(new URL('../manifest.yaml', import.meta.url), 'utf8');
 

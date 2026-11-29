@@ -1,8 +1,8 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import type { PluginContext } from '@omadia/plugin-api';
-import { OdooClient, OdooClientError, verifyOdooConnection } from '@omadia/integration-odoo';
-import type { OdooProbeClientFactory } from '@omadia/integration-odoo';
+import type { PluginContext } from '@idaria/plugin-api';
+import { OdooClient, OdooClientError, verifyOdooConnection } from '@idaria/integration-odoo';
+import type { OdooProbeClientFactory } from '@idaria/integration-odoo';
 
 // --- fixtures ----------------------------------------------------------------
 

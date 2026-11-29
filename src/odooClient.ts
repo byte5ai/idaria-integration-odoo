@@ -1,10 +1,10 @@
-import type { ConnectionRejectionCause, PluginContext } from '@omadia/plugin-api';
+import type { ConnectionRejectionCause, PluginContext } from '@idaria/plugin-api';
 import { readString } from './configValues.js';
 import { INSECURE_TLS_RETIRED_WARNING, odooFetchFromContext } from './odooHttp.js';
 import type { OdooClientConfig } from './kernel-types.js';
 
 /**
- * Issue omadia#1453 — the two ways Odoo explicitly refuses our credentials.
+ * Issue idaria#1453 — the two ways Odoo explicitly refuses our credentials.
  * `protocol_auth_failure`: `common.authenticate` answered something other than
  * a positive uid (Odoo says "wrong key" with `false` over HTTP 200).
  * `http_401`: the endpoint itself answered 401 (e.g. a reverse proxy in front
@@ -42,7 +42,7 @@ export function authRejectionOf(err: unknown): OdooAuthRejection | undefined {
 }
 
 /**
- * Issue omadia#1453 — notified about the auth outcome of every `execute()`
+ * Issue idaria#1453 — notified about the auth outcome of every `execute()`
  * call, so the plugin can surface a key that Odoo stopped accepting while the
  * plugin is running (revoked/expired upstream) without waiting for a chat turn.
  */
@@ -235,7 +235,7 @@ export class OdooClient {
   }
 
   /**
-   * Issue omadia#1453 — ask Odoo whether the credentials are accepted right
+   * Issue idaria#1453 — ask Odoo whether the credentials are accepted right
    * now. Always a fresh `common.authenticate` (never the cached uid), so a key
    * revoked since the last call is noticed. Resolves on acceptance; rejects
    * with an `OdooClientError` otherwise — check `authRejectionOf(err)` to tell

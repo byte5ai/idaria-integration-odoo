@@ -1,14 +1,14 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { EntityRefBus } from '@omadia/plugin-api';
+import { EntityRefBus } from '@idaria/plugin-api';
 import {
   scopeForModel,
   createOdooQueryHandler,
   createOdooDescribeHandler,
   createOdooVersionHandler,
-} from '@omadia/integration-odoo';
-import type { OdooClient, OdooReadToolDeps } from '@omadia/integration-odoo';
-import { turnContext } from '@omadia/orchestrator';
+} from '@idaria/integration-odoo';
+import type { OdooClient, OdooReadToolDeps } from '@idaria/integration-odoo';
+import { turnContext } from '@idaria/orchestrator';
 
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
@@ -123,7 +123,7 @@ describe('odoo_describe handler', () => {
     assert.equal('relation' in name, false);
   });
 
-  it('returns the target model of relational fields (byte5ai/omadia#1630 follow-up)', async () => {
+  it('returns the target model of relational fields (byte5ai/idaria#1630 follow-up)', async () => {
     let asked: unknown;
     const handler = createOdooDescribeHandler(
       deps(

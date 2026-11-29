@@ -2,7 +2,7 @@ import type {
   PluginConnectionVerdict,
   PluginContext,
   StatusAccessor,
-} from '@omadia/plugin-api';
+} from '@idaria/plugin-api';
 
 import {
   authRejectionOf,
@@ -17,7 +17,7 @@ import {
 } from './odooSettings.js';
 
 /**
- * Issue omadia#1453 — operator-visible connection status for the Odoo
+ * Issue idaria#1453 — operator-visible connection status for the Odoo
  * integration.
  *
  * Two halves:

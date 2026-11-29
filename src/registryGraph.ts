@@ -8,7 +8,7 @@ import type {
 } from './registryTypes.js';
 
 /**
- * Company-register data in the knowledge graph (byte5ai/omadia-integration-odoo#13).
+ * Company-register data in the knowledge graph (byte5ai/idaria-integration-odoo#13).
  *
  * The kernel graph writes entities only through `ingestEntities`, and the
  * bounded `knowledgeGraph@1` service holds a plugin to the entity systems its
