@@ -31,6 +31,7 @@ import type { CompanyEnrichmentProvider } from './companyEnrichment.js';
 import type {
   EntityRefBus,
   KnowledgeGraph,
+  KnowledgeGraphLookup,
   LocalSubAgentTool,
 } from './kernel-types.js';
 import {
@@ -207,7 +208,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   // the same "required service not published" error as before.
   let disposeAccountingToolkit: (() => void) | undefined;
   let disposeHrToolkit: (() => void) | undefined;
-  const graphForToolkit = ctx.services.get<KnowledgeGraph>(
+  const graphForToolkit = ctx.services.get<KnowledgeGraphLookup>(
     KNOWLEDGE_GRAPH_SERVICE_NAME,
   );
   if (graphForToolkit) {

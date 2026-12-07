@@ -62,6 +62,20 @@ export interface KnowledgeGraph {
   ingestEntities(entities: EntityIngest[]): Promise<EntityIngestResult>;
 }
 
+/**
+ * Narrow projection of the kernel `knowledgeGraph@1` read surface the
+ * `query_graph` sub-agent tool uses (`graphLookupTool.ts`): `findEntities`
+ * only. Structurally satisfied by the plugin-api `KnowledgeGraph`
+ * (`FindEntitiesOptions` → `GraphNode[]`).
+ */
+export interface KnowledgeGraphLookup {
+  findEntities(opts: {
+    model: string;
+    nameContains?: string;
+    limit?: number;
+  }): Promise<ReadonlyArray<{ readonly props: Readonly<Record<string, unknown>> }>>;
+}
+
 // ---------------------------------------------------------------------------
 // LocalSubAgentTool — return shape of odooToolkit factory
 // ---------------------------------------------------------------------------

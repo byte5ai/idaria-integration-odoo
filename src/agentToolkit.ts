@@ -15,14 +15,13 @@
  *
  *   const toolkit = ctx.services.get<OdooAgentToolkit>('odoo.agentToolkit.hr');
  *
- * The graphLookup tool comes from `@idaria/verifier` — a harness-provided peer
- * that the agents already depended on. Moving the construction here is what
- * lets the agent packages drop the dependency on it entirely.
+ * The graphLookup tool used to come from the kernel package `@idaria/verifier`;
+ * it is now a local copy (`graphLookupTool.ts`, ADR 0405), so neither this
+ * integration nor the agent packages depend on a kernel package.
  */
 
-import { createGraphLookupTool } from '@idaria/verifier';
-
-import type { LocalSubAgentTool } from './kernel-types.js';
+import { createGraphLookupTool } from './graphLookupTool.js';
+import type { KnowledgeGraphLookup, LocalSubAgentTool } from './kernel-types.js';
 import type { OdooScope } from './odooCore.js';
 
 /** Value shape published under `odoo.agentToolkit.{scope}`. */
@@ -38,21 +37,18 @@ export const ODOO_AGENT_TOOLKIT_SERVICE_NAMES: Record<OdooScope, string> = {
 
 /**
  * Build the in-process toolkit a scoped Odoo sub-agent runs with:
- *   - `query_graph` — the verifier's knowledge-graph lookup tool, scope-tagged
+ *   - `query_graph` — the knowledge-graph lookup tool, scope-locked
  *   - `odoo_execute` — the scope-locked read-only Odoo tool (passed in)
  *
- * `graph` is the kernel's KnowledgeGraph instance. It is typed loosely because
- * `createGraphLookupTool` only forwards the instance and never reaches into
- * class-internal members — the same cast the agent packages used before.
+ * `graph` is the kernel's KnowledgeGraph instance; the tool only calls its
+ * `findEntities`.
  */
 export function buildOdooAgentToolkit(
   scope: OdooScope,
-  deps: { executeTool: LocalSubAgentTool; graph: unknown },
+  deps: { executeTool: LocalSubAgentTool; graph: KnowledgeGraphLookup },
 ): OdooAgentToolkit {
-  const graphLookup = createGraphLookupTool(scope, {
-    graph: deps.graph as Parameters<typeof createGraphLookupTool>[1]['graph'],
-  });
+  const graphLookup = createGraphLookupTool(scope, { graph: deps.graph });
   return {
-    tools: [graphLookup as unknown as LocalSubAgentTool, deps.executeTool],
+    tools: [graphLookup, deps.executeTool],
   };
 }

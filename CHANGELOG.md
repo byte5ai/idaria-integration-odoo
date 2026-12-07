@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Build against the SDK packages from npm (ADR 0405)
+
+- `@idaria/plugin-api` is an exact devDependency from npm (`1.121.0`); the `file:../odoo-bot/...` links and the `tsconfig` `paths` into a core checkout are gone, so the repo builds, tests and packs on its own.
+- `compat.core` is now `>=1.121.0 <2.0`: the lower bound equals the plugin-api devDependency, and `npm run package` fails when they drift apart (ADR 0405 §8).
+- The `query_graph` tool of the published agent toolkits (`odoo.agentToolkit.{accounting,hr}`) is a local copy of the kernel's `createGraphLookupTool` (`src/graphLookupTool.ts`) instead of an import from `@idaria/verifier`. Name, description, input schema, model whitelists, defaults and answers are unchanged. The kernel export goes away later (byte5ai/idaria#2545).
+- `@idaria/verifier` is no longer a peer or dev dependency, `@idaria/orchestrator` no longer a dev dependency: the tests take the turn id for the `EntityRefBus` from a local `AsyncLocalStorage` helper.
+- No version bump in this change. **Rollout:** the next release of this plugin installs only on idaria core v0.276.0 or newer (the first release with plugin-api 1.121.0). idaria.byte5.net runs v0.267, so publish to the Hub only after its next deploy / with the orchestrator's go.
+
 ## 0.8.0
 
 <!-- rebrand-keep:start -->

@@ -8,7 +8,7 @@ import {
   createOdooVersionHandler,
 } from '@idaria/integration-odoo';
 import type { OdooClient, OdooReadToolDeps } from '@idaria/integration-odoo';
-import { turnContext } from '@idaria/orchestrator';
+import { turnContext } from './support/turnContext.js';
 
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });

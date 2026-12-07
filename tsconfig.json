@@ -4,6 +4,7 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "lib": ["ES2022"],
+    "types": ["node"],
     "outDir": "dist",
     "rootDir": "src",
     "strict": true,
@@ -18,12 +19,7 @@
     "declaration": true,
     "declarationMap": true,
     "sourceMap": true,
-    "composite": true,
-    "paths": {
-      "@idaria/plugin-api": ["../odoo-bot/middleware/packages/plugin-api/dist/index.d.ts"],
-      "@idaria/orchestrator": ["../odoo-bot/middleware/packages/harness-orchestrator/dist/index.d.ts"],
-      "@idaria/verifier": ["../odoo-bot/middleware/packages/harness-verifier/dist/index.d.ts"]
-    }
+    "composite": true
   },
   "include": ["src/**/*.ts"],
   "exclude": ["node_modules", "dist"]

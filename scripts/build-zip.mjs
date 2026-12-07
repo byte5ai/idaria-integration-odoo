@@ -71,6 +71,20 @@ if (manifestVersion !== pkg.version) {
   );
 }
 
+// --- SDK version = compat.core floor (ADR 0405) ----------------------------
+const sdkVersion = pkg.devDependencies?.['@idaria/plugin-api'];
+if (!/^\d+\.\d+\.\d+$/.test(sdkVersion ?? '')) {
+  throw new Error(`package.json: devDependencies["@idaria/plugin-api"] must be an exact x.y.z version, got ${JSON.stringify(sdkVersion)}`);
+}
+const coreRange = manifestText.match(/^compat:[ \t]*(?:#[^\r\n]*)?\r?\n(?:[ \t]*(?:#[^\r\n]*)?\r?\n|[ \t]+[^\r\n]*\r?\n)*?[ \t]+core:[ \t]*["']?([^"'\r\n]+)/m)?.[1];
+if (coreRange === undefined) throw new Error('manifest.yaml: compat.core not found (expected a `core:` line inside the top-level `compat:` block)');
+const floor = coreRange.match(/^>=\s*(\d+)\.(\d+)(?:\.(\d+))?(?:\s|$)/);
+if (!floor) throw new Error(`manifest.yaml: compat.core must start with ">=x.y.z", got ${JSON.stringify(coreRange)}`);
+const floorVersion = `${floor[1]}.${floor[2]}.${floor[3] ?? '0'}`;
+if (floorVersion !== sdkVersion) {
+  throw new Error(`SDK drift: the build uses @idaria/plugin-api ${sdkVersion}, but compat.core promises hosts from ${floorVersion}. Make them equal (ADR 0405 §8): raise both to use a newer API.`);
+}
+
 // --- stage -----------------------------------------------------------------
 const safeName = pkg.name.replace(/^@/, '').replace(/\//g, '-');
 const outDir = join(pkgRoot, 'out');
@@ -87,10 +101,10 @@ for (const rel of REQUIRED_FILES) {
 
 // --- package.json, without devDependencies ---------------------------------
 // devDependencies are meaningless inside a published artifact — nothing ever
-// installs them from a plugin ZIP — and in these repos they point at sibling
-// checkouts (`file:../odoo-bot/middleware/...`). Shipping those paths embeds
-// one machine's directory layout in a public artifact, and any host that did
-// run an install against it would fail on a path that exists nowhere but here.
+// installs them from a plugin ZIP — and ADR 0405 §7 keeps them out of it: the
+// exact SDK pins are build inputs, not something a host should read or install.
+// (They used to point at sibling checkouts, `file:../odoo-bot/middleware/...`,
+// which embedded one machine's directory layout in a public artifact.)
 // Every artifact the hub has received so far was cut from the monorepo, whose
 // package.json carried no devDependencies at all — so stripping them keeps the
 // output matching what has always been published instead of silently changing
