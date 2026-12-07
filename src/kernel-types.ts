@@ -8,6 +8,8 @@
  * plugin-local and live in `registryTypes.ts`.
  */
 
+import type { KnowledgeGraph as SdkKnowledgeGraph } from '@idaria/plugin-api';
+
 // ---------------------------------------------------------------------------
 // EntityRef + EntityRefBus
 // ---------------------------------------------------------------------------
@@ -61,6 +63,14 @@ export interface EntityIngestResult {
 export interface KnowledgeGraph {
   ingestEntities(entities: EntityIngest[]): Promise<EntityIngestResult>;
 }
+
+/**
+ * The kernel `knowledgeGraph@1` read surface the `query_graph` sub-agent tool
+ * uses (`graphLookupTool.ts`): `findEntities` only. Picked from the plugin-api
+ * type (a type-only import, erased in the build), so a signature change in the
+ * SDK fails the typecheck instead of drifting silently.
+ */
+export type KnowledgeGraphLookup = Pick<SdkKnowledgeGraph, 'findEntities'>;
 
 // ---------------------------------------------------------------------------
 // LocalSubAgentTool — return shape of odooToolkit factory

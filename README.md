@@ -45,19 +45,24 @@ field list).
 ## Build, typecheck & test
 
 ```bash
-npm install
+npm ci
 npm run typecheck   # tsc --noEmit
 npm run build        # tsc
-npm test             # esbuild-transpile tests/ → node --test
+npm test             # esbuild-transpile tests/ → node --test (needs the build)
+npm run package      # out/<id>-<version>.zip
 ```
 
-`@idaria/plugin-api` is a **peer dependency**, provided by the idaria host at
-runtime. `@idaria/orchestrator` is linked as a **test-only** dependency —
-`tests/odooCore.test.ts` exercises the odoo↔orchestrator `turnContext`
-integration point, but the package itself never depends on orchestrator (it
-is not in `peerDependencies`). For local dev, `tsconfig.json` maps both to
-sibling checkouts under `../odoo-bot/middleware/packages/*` — check out
-`odoo-bot` alongside this repo, or adjust the `paths` entries.
+The build needs no idaria core checkout: `@idaria/plugin-api` comes from npm
+as an exact devDependency (ADR 0405) and is a **peer dependency** at runtime,
+provided by the idaria host, like `zod`. The `query_graph` sub-agent tool is a
+local copy (`src/graphLookupTool.ts`) of the kernel's graph lookup, so the
+plugin no longer depends on `@idaria/verifier`; the tests take their turn id
+from a local helper (`tests/support/turnContext.ts`) instead of
+`@idaria/orchestrator`.
+
+`compat.core` in `manifest.yaml` starts at the exact `@idaria/plugin-api`
+version in `devDependencies`; `npm run package` refuses to build a ZIP when
+the two differ (ADR 0405 §8).
 
 ## License
 

@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { EntityRefBus } from '@idaria/plugin-api';
 import { executeOdoo } from '@idaria/integration-odoo';
 import type { OdooClient } from '@idaria/integration-odoo';
-import { turnContext } from '@idaria/orchestrator';
+import { turnContext } from './support/turnContext.js';
 
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });

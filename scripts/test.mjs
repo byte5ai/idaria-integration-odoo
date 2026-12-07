@@ -6,11 +6,10 @@
  * (already a dev dependency) transpiles each `tests/*.test.ts` into
  * `.test-build/` first, then `node --test` runs the transpiled output.
  *
- * `@idaria/orchestrator` is a TEST-ONLY dependency: `tests/odooCore.test.ts`
- * exercises the odoo<->orchestrator `turnContext` integration point, but the
- * package itself never depends on orchestrator at runtime (see
- * `peerDependencies` in package.json, which does not list it). It's linked
- * here purely so this specific test can run against the real thing.
+ * The tests import the built package (`@idaria/integration-odoo`, resolved
+ * through the package's own `exports` → `dist/`), so run `npm run build`
+ * first. The turn id the EntityRefBus tags refs with comes from a local
+ * helper (`tests/support/turnContext.ts`), not from a kernel package.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -46,7 +45,7 @@ await build({
   target: 'node20',
   sourcemap: 'inline',
   logLevel: 'error',
-  external: ['@idaria/integration-odoo', '@idaria/plugin-api', '@idaria/orchestrator'],
+  external: ['@idaria/integration-odoo', '@idaria/plugin-api'],
 });
 
 const built = readdirSync(outDir)
