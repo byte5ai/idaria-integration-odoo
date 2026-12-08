@@ -176,11 +176,7 @@ export function createOdooExecuteTool(
               return `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here. Allowed: ${[...RES_USERS_ALLOWED_FIELDS].join(', ')}.`;
           }
         }
-        const json = JSON.stringify(outcome.result);
-        if (json.length > MAX_OUTPUT_CHARS) {
-          return `${json.slice(0, MAX_OUTPUT_CHARS)}\n\n…[gekürzt, Original ${String(json.length)} Zeichen — bitte mit \`limit\` oder gezielteren \`fields\` nachschärfen]`;
-        }
-        return json;
+        return boundedResultJson(outcome.result, MAX_OUTPUT_CHARS);
       } catch (err) {
         // Surface network + upstream errors to the sub-agent so it can decide
         // whether to retry or report to the user — instead of bubbling up
@@ -196,4 +192,54 @@ export function createOdooExecuteTool(
       }
     },
   };
+}
+
+/**
+ * The tool result as JSON of at most `maxChars`, and always valid JSON of the
+ * same shape, so the declared `piiFields` paths (`[].partner_id[1]` …) still
+ * resolve on a shortened result (cutting the JSON string mid-record made the
+ * declaration miss and left the result to the NER detectors alone).
+ *
+ * - An array keeps as many leading records as fit and ends with one marker
+ *   object `{ _truncated: true, … }`; a declared path finds no PII leaf in it.
+ * - An object (`fields_get`) keeps as many leading keys as fit, plus
+ *   `_truncated`.
+ * - Anything else that does not fit is replaced by the marker alone.
+ */
+export function boundedResultJson(result: unknown, maxChars: number): string {
+  const json = JSON.stringify(result) ?? 'null';
+  if (json.length <= maxChars) return json;
+  const marker = (kept: number, total: number): Record<string, unknown> => ({
+    _truncated: true,
+    original_chars: json.length,
+    kept,
+    total,
+    hint: 'Result shortened — narrow it with `limit`, a tighter domain or fewer `fields`.',
+  });
+  if (Array.isArray(result)) {
+    const kept: unknown[] = [];
+    let size = 2 + JSON.stringify(marker(result.length, result.length)).length;
+    for (const row of result) {
+      const rowSize = (JSON.stringify(row) ?? 'null').length + 1;
+      if (size + rowSize > maxChars) break;
+      kept.push(row);
+      size += rowSize;
+    }
+    return JSON.stringify([...kept, marker(kept.length, result.length)]);
+  }
+  if (typeof result === 'object' && result !== null) {
+    const entries = Object.entries(result as Record<string, unknown>);
+    const kept: Record<string, unknown> = {};
+    let size = 2 + JSON.stringify({ _truncated: marker(entries.length, entries.length) }).length;
+    let count = 0;
+    for (const [key, value] of entries) {
+      const entrySize = JSON.stringify({ [key]: value }).length - 1;
+      if (size + entrySize > maxChars) break;
+      kept[key] = value;
+      size += entrySize;
+      count += 1;
+    }
+    return JSON.stringify({ ...kept, _truncated: marker(count, entries.length) });
+  }
+  return JSON.stringify(marker(0, 1));
 }

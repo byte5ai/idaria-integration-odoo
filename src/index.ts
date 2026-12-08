@@ -57,7 +57,7 @@ export {
 } from './odooCore.js';
 export type { OdooScope } from './odooCore.js';
 
-export { createOdooExecuteTool } from './odooToolkit.js';
+export { boundedResultJson, createOdooExecuteTool } from './odooToolkit.js';
 
 export {
   buildOdooAgentToolkit,
