@@ -72,6 +72,21 @@ describe('checkWriteTarget', () => {
     assert.deepEqual(verdict, { ok: false, code: 'crm_same_host_test_mode' });
   });
 
+  it('test mode: loopback aliases count as the same host', () => {
+    const pairs: Array<[string, string, string]> = [
+      ['localhost:8069', 'http://localhost:8069', 'http://127.0.0.1:8069'],
+      ['127.0.0.1:8069', 'http://127.0.0.1:8069', 'http://localhost'],
+      ['[::1]:8069', 'http://[::1]:8069', 'http://127.0.0.2:9000'],
+      ['host.docker.internal:8069', 'http://host.docker.internal:8069', 'http://localhost:8069'],
+    ];
+    for (const [writeHosts, crmUrl, mainUrl] of pairs) {
+      assert.deepEqual(checkWriteTarget({ writesEnabled: true, writeHosts, crmUrl, mainUrl }), {
+        ok: false,
+        code: 'crm_same_host_test_mode',
+      }, `${crmUrl} vs ${mainUrl}`);
+    }
+  });
+
   it('test mode: refuses when the main URL cannot be read (fail closed)', () => {
     assert.deepEqual(checkWriteTarget({ ...base, mainUrl: undefined }), { ok: false, code: 'crm_same_host_test_mode' });
   });
