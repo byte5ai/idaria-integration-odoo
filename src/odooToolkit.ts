@@ -3,6 +3,7 @@ import {
   ALLOWED_METHODS,
   ALLOWED_MODELS,
   executeOdoo,
+  RES_USERS_ALLOWED_FIELDS,
   type OdooScope,
 } from './odooCore.js';
 import type { OdooClient } from './odooClient.js';
@@ -53,6 +54,16 @@ function odooM2oPii(field: string): ToolPIIField {
   };
 }
 
+/**
+ * A scalar contact field (`email_from`, `phone` …). The value itself is the
+ * dedup key: the same address in two rows is one token, two addresses on one
+ * record stay two tokens (the record id would merge them).
+ */
+function odooScalarPii(field: string, type: NonNullable<ToolPIIField['type']>): ToolPIIField {
+  const path = '[].'.concat(field);
+  return { path, idPath: path, type };
+}
+
 const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
   hr: [
     odooM2oPii('employee_id'),
@@ -63,6 +74,18 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooM2oPii('partner_id'),
     odooM2oPii('user_id'),
     odooM2oPii('invoice_user_id'),
+  ],
+  // integration-odoo 0.9.0 — `crm.lead` is a person model in the kernel's
+  // catalogue (ADR 0091). E-mail and phone are always personal; stage,
+  // revenue and probability are left to the operator's `non_personal_fields`.
+  crm: [
+    odooM2oPii('partner_id'),
+    odooM2oPii('user_id'),
+    odooScalarPii('contact_name', 'PERSON'),
+    odooScalarPii('email_from', 'EMAIL'),
+    odooScalarPii('email', 'EMAIL'),
+    odooScalarPii('phone', 'PHONE'),
+    odooScalarPii('mobile', 'PHONE'),
   ],
 };
 
@@ -93,6 +116,9 @@ export function createOdooExecuteTool(
         'Returns the raw Odoo result as JSON (no "{result: …}" wrapper).',
         scope === 'hr'
           ? 'HR red-line fields (wages, tax IDs, bank details, private contact info, emergency contacts) are blocked server-side and will be rejected if requested or stripped from responses.'
+          : '',
+        scope === 'crm'
+          ? '`res.users` is readable for its name only: name `fields` from id, name, display_name; other fields, `read_group` and reads without `fields` are rejected. Opportunities are `crm.lead` records with `type = opportunity`.'
           : '',
       ]
         .filter((s) => s.length > 0)
@@ -146,13 +172,11 @@ export function createOdooExecuteTool(
               return `Error: model_not_allowed — ${outcome.error.model} is not in the ${scope} whitelist (${allowedModels}).`;
             case 'hr_red_line_field':
               return `Error: hr_red_line_field — field \`${outcome.error.field}\` ist server-side gesperrt. Nicht abrufbar.`;
+            case 'field_not_allowed':
+              return `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here. Allowed: ${[...RES_USERS_ALLOWED_FIELDS].join(', ')}.`;
           }
         }
-        const json = JSON.stringify(outcome.result);
-        if (json.length > MAX_OUTPUT_CHARS) {
-          return `${json.slice(0, MAX_OUTPUT_CHARS)}\n\n…[gekürzt, Original ${String(json.length)} Zeichen — bitte mit \`limit\` oder gezielteren \`fields\` nachschärfen]`;
-        }
-        return json;
+        return boundedResultJson(outcome.result, MAX_OUTPUT_CHARS);
       } catch (err) {
         // Surface network + upstream errors to the sub-agent so it can decide
         // whether to retry or report to the user — instead of bubbling up
@@ -168,4 +192,54 @@ export function createOdooExecuteTool(
       }
     },
   };
+}
+
+/**
+ * The tool result as JSON of at most `maxChars`, and always valid JSON of the
+ * same shape, so the declared `piiFields` paths (`[].partner_id[1]` …) still
+ * resolve on a shortened result (cutting the JSON string mid-record made the
+ * declaration miss and left the result to the NER detectors alone).
+ *
+ * - An array keeps as many leading records as fit and ends with one marker
+ *   object `{ _truncated: true, … }`; a declared path finds no PII leaf in it.
+ * - An object (`fields_get`) keeps as many leading keys as fit, plus
+ *   `_truncated`.
+ * - Anything else that does not fit is replaced by the marker alone.
+ */
+export function boundedResultJson(result: unknown, maxChars: number): string {
+  const json = JSON.stringify(result) ?? 'null';
+  if (json.length <= maxChars) return json;
+  const marker = (kept: number, total: number): Record<string, unknown> => ({
+    _truncated: true,
+    original_chars: json.length,
+    kept,
+    total,
+    hint: 'Result shortened — narrow it with `limit`, a tighter domain or fewer `fields`.',
+  });
+  if (Array.isArray(result)) {
+    const kept: unknown[] = [];
+    let size = 2 + JSON.stringify(marker(result.length, result.length)).length;
+    for (const row of result) {
+      const rowSize = (JSON.stringify(row) ?? 'null').length + 1;
+      if (size + rowSize > maxChars) break;
+      kept.push(row);
+      size += rowSize;
+    }
+    return JSON.stringify([...kept, marker(kept.length, result.length)]);
+  }
+  if (typeof result === 'object' && result !== null) {
+    const entries = Object.entries(result as Record<string, unknown>);
+    const kept: Record<string, unknown> = {};
+    let size = 2 + JSON.stringify({ _truncated: marker(entries.length, entries.length) }).length;
+    let count = 0;
+    for (const [key, value] of entries) {
+      const entrySize = JSON.stringify({ [key]: value }).length - 1;
+      if (size + entrySize > maxChars) break;
+      kept[key] = value;
+      size += entrySize;
+      count += 1;
+    }
+    return JSON.stringify({ ...kept, _truncated: marker(count, entries.length) });
+  }
+  return JSON.stringify(marker(0, 1));
 }

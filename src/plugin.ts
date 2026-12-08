@@ -60,6 +60,17 @@ import {
   ODOO_SCHEMA_SERVICE_NAME,
   type OdooSchemaService,
 } from './odooSchema.js';
+import type { OdooReadToolDeps } from './odooReadTools.js';
+import type { CrmTurnContextSource } from './crm/crmCallContext.js';
+import { CrmDraftStore } from './crm/crmDrafts.js';
+import { CRM_SETUP_KEYS, readCrmWritesEnabled, readOdooCrmConnectionSettings } from './crm/crmSettings.js';
+import {
+  buildOdooCrmToolkit,
+  isSameOdooDatabase,
+  NO_ENTITY_REFS,
+  type OdooCrmAgentToolkit,
+} from './crm/crmToolkit.js';
+import { parseWriteHosts } from './crm/crmWriteGuard.js';
 
 /**
  * @idaria/integration-odoo — plugin entry point.
@@ -107,6 +118,9 @@ export const ODOO_EXECUTE_TOOL_HR_SERVICE_NAME = 'odoo.executeTool.hr';
 
 const KNOWLEDGE_GRAPH_SERVICE_NAME = 'knowledgeGraph';
 const ENTITY_REF_BUS_SERVICE_NAME = 'entityRefBus';
+/** Kernel turn scope (`optional_requires: turnContext@1`): turn id, the
+ *  unattended mark and the call context for the CRM drafts (ADR 0421). */
+const TURN_CONTEXT_SERVICE_NAME = 'turnContext';
 
 /**
  * System-prompt text the orchestrator weaves into Claude's tool-list briefing
@@ -263,12 +277,20 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
     );
   }
 
+  // ADR 0421 — the CRM scope runs over a second, optional connection. Without
+  // it there are no CRM tools and no `crm` models in the schema.
+  const crm = await activateCrm(ctx, { url, db, maxBytes, entityRefBus }, warn);
+
   // `odoo.schema@1` — whitelist + fields_get (with `relation`) for kernel
   // consumers that need the schema before a chat touched a model (idaria
   // field classification). Same whitelist + red-line stripping as the tools.
   const disposeSchema = ctx.services.provide<OdooSchemaService>(
     ODOO_SCHEMA_SERVICE_NAME,
-    createOdooSchemaService({ ...readToolDeps, genericReadEnabled }),
+    createOdooSchemaService({
+      ...readToolDeps,
+      genericReadEnabled,
+      ...(crm ? { crm: crm.readDeps } : {}),
+    }),
   );
 
   ctx.log(
@@ -533,6 +555,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
       disposeQueryTool?.();
       disposeDescribeTool?.();
       disposeSchema();
+      crm?.dispose();
       disposeVersionTool();
       disposeHrToolkit?.();
       disposeAccountingToolkit?.();
@@ -544,4 +567,71 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
       disposeCache();
     },
   };
+}
+
+/**
+ * ADR 0421 — read the CRM connection and publish `odoo.agentToolkit.crm`.
+ * Returns `undefined` (nothing published) when the connection is not
+ * configured. The write tools are part of the toolkit only when
+ * `odoo_crm_writes_enabled` is on and the write-target guard passes now; both
+ * are checked again on every call.
+ */
+async function activateCrm(
+  ctx: PluginContext,
+  main: { url: string; db: string | undefined; maxBytes: number; entityRefBus: EntityRefBus },
+  warn: (message: string) => void,
+): Promise<{ readDeps: OdooReadToolDeps; dispose: () => void } | undefined> {
+  const settings = await readOdooCrmConnectionSettings(ctx, main.maxBytes, warn);
+  if (!settings) {
+    ctx.log(`[odoo-crm] no CRM connection (${CRM_SETUP_KEYS.url}) — '${ODOO_AGENT_TOOLKIT_SERVICE_NAMES.crm}' not published`);
+    return undefined;
+  }
+  const client = new OdooClient({ ...settings, fetchImpl: odooFetchFromContext(ctx) });
+  // Entity refs name ids in the `odoo` system, which the entity sync fills
+  // from the MAIN database. Ids of another database must not join it.
+  const sameDatabase = isSameOdooDatabase(main, settings);
+  const readDeps: OdooReadToolDeps = {
+    client,
+    entityRefBus: sameDatabase ? main.entityRefBus : NO_ENTITY_REFS,
+    responseCache: new OdooResponseCache(),
+  };
+  // Untyped on purpose: a raw kernel bridge without an SDK contract, read
+  // only through `readTurnScope` (fail closed on any unexpected shape).
+  const turns: CrmTurnContextSource = ctx.services.getOptional<unknown>(TURN_CONTEXT_SERVICE_NAME);
+  const drafts = new CrmDraftStore(Date.now, (draft) => {
+    ctx.log(`[odoo-crm] write expired op=${draft.kind === 'opportunity' ? 'create_opportunity' : 'post_note'} (unused draft dropped)`);
+  });
+  const toolkit: OdooCrmAgentToolkit = buildOdooCrmToolkit(readDeps, {
+    drafts,
+    turns,
+    live: () => ({
+      writesEnabled: readCrmWritesEnabled(ctx),
+      writeHosts: ctx.config.get<unknown>(CRM_SETUP_KEYS.writeHosts),
+      crmUrl: readString(ctx.config.get<unknown>(CRM_SETUP_KEYS.url), '').trim() || undefined,
+      mainUrl: readString(ctx.config.get<unknown>('odoo_url'), '').trim() || undefined,
+    }),
+    activationCrmUrl: settings.url,
+    writeConnection: {
+      fetchImpl: odooFetchFromContext(ctx),
+      login: settings.login,
+      apiKey: settings.apiKey,
+      maxBytes: settings.maxBytes,
+    },
+    log: (msg) => {
+      ctx.log(msg);
+    },
+  });
+  // An entry that is not a plain host[:port] never allows a write; say so
+  // instead of dropping it silently.
+  const { invalid } = parseWriteHosts(ctx.config.get<unknown>(CRM_SETUP_KEYS.writeHosts));
+  if (invalid.length > 0) {
+    warn(
+      `[odoo-crm] ${CRM_SETUP_KEYS.writeHosts}: ${String(invalid.length)} entr${invalid.length === 1 ? 'y is' : 'ies are'} not an exact host[:port] and allow no write: ${invalid.map((e) => JSON.stringify(e.slice(0, 80))).join(', ')}`,
+    );
+  }
+  const dispose = ctx.services.provide<OdooCrmAgentToolkit>(ODOO_AGENT_TOOLKIT_SERVICE_NAMES.crm, toolkit);
+  ctx.log(
+    `[odoo-crm] '${ODOO_AGENT_TOOLKIT_SERVICE_NAMES.crm}' published (login=${settings.login}, same database as main=${String(sameDatabase)}, turnContext=${turns ? 'yes' : 'no'}, write tools=${toolkit.writesOffered ? 'offered' : 'not offered'})`,
+  );
+  return { readDeps, dispose };
 }

@@ -33,6 +33,10 @@ export interface OdooAgentToolkit {
 export const ODOO_AGENT_TOOLKIT_SERVICE_NAMES: Record<OdooScope, string> = {
   accounting: 'odoo.agentToolkit.accounting',
   hr: 'odoo.agentToolkit.hr',
+  // ADR 0421 — published only with the second (CRM) connection configured;
+  // built by `buildOdooCrmToolkit` (crm/crmToolkit.ts), not by
+  // `buildOdooAgentToolkit`.
+  crm: 'odoo.agentToolkit.crm',
 };
 
 /**
@@ -44,7 +48,7 @@ export const ODOO_AGENT_TOOLKIT_SERVICE_NAMES: Record<OdooScope, string> = {
  * `findEntities`.
  */
 export function buildOdooAgentToolkit(
-  scope: OdooScope,
+  scope: Exclude<OdooScope, 'crm'>,
   deps: { executeTool: LocalSubAgentTool; graph: KnowledgeGraphLookup },
 ): OdooAgentToolkit {
   const graphLookup = createGraphLookupTool(scope, { graph: deps.graph });

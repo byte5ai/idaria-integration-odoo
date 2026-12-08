@@ -33,6 +33,7 @@ describe('manifest network block', () => {
       '$config.odoo_url',
       '$config.openregister_base_url',
       '$config.northdata_base_url',
+      '$config.odoo_crm_url',
     ]);
   });
 

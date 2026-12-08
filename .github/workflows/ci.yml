@@ -1,0 +1,46 @@
+name: CI
+
+# Builds against the SDK packages from npm (@idaria/plugin-api at the exact
+# devDependency version), so `npm ci` is the whole setup: no idaria checkout,
+# no secret. `npm run package` also checks that the plugin-api devDependency
+# equals the lower bound of the manifest's compat.core (ADR 0405 §8).
+# Pattern: byte5ai/idaria-plugin-starter `.github/workflows/ci.yml`.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: typecheck, test, package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      # The tests import the built package (dist/), see scripts/test.mjs.
+      - run: npm run build
+      - run: npm test
+      # idaria-plugin-starter#15: a leftover file in dist/ must not reach the
+      # ZIP, and the ZIP's package.json carries no devDependencies (ADR 0405 §7).
+      - name: ZIP comes from a clean build
+        run: |
+          echo 'export {};' > dist/stale.js
+          npm run package
+          version=$(node -p "require('./package.json').version")
+          zip="out/idaria-integration-odoo-$version.zip"
+          if unzip -l "$zip" | grep -q 'dist/stale.js'; then
+            echo "::error::stale dist/stale.js was packed into $zip"; exit 1
+          fi
+          unzip -p "$zip" package.json | node -e '
+            const pkg = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if ("devDependencies" in pkg) { console.error("::error::ZIP package.json has devDependencies"); process.exit(1); }'

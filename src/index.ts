@@ -48,18 +48,44 @@ export { extractOdooEntityRefs } from './odooEntityExtractor.js';
 export {
   executeOdoo,
   scopeForModel,
+  scopesForModel,
   ALLOWED_METHODS,
   ALLOWED_MODELS,
+  MAIN_CONNECTION_SCOPES,
+  RES_USERS_ALLOWED_FIELDS,
+  SCOPE_ORDER,
 } from './odooCore.js';
 export type { OdooScope } from './odooCore.js';
 
-export { createOdooExecuteTool } from './odooToolkit.js';
+export { boundedResultJson, createOdooExecuteTool } from './odooToolkit.js';
 
 export {
   buildOdooAgentToolkit,
   ODOO_AGENT_TOOLKIT_SERVICE_NAMES,
 } from './agentToolkit.js';
 export type { OdooAgentToolkit } from './agentToolkit.js';
+
+// ADR 0421 — CRM scope: the `odoo.agentToolkit.crm@1` contract for the agent
+// plugin (`idaria-agent-odoo-crm`) and the guard, for tests and operators.
+export { buildOdooCrmToolkit, isSameOdooDatabase } from './crm/crmToolkit.js';
+export type { OdooCrmAgentToolkit } from './crm/crmToolkit.js';
+export { createCrmWriteTools, CRM_TOOL_NAMES } from './crm/crmTools.js';
+export type { CrmLiveSettings, CrmToolDeps, CrmWriteConnection, OdooCrmTool } from './crm/crmTools.js';
+export { CrmDraftStore, CRM_DRAFT_TTL_MS, CRM_DRAFT_MAX_OPEN } from './crm/crmDrafts.js';
+export type { CrmDraft } from './crm/crmDrafts.js';
+export { readTurnScope, resolveCrmCall } from './crm/crmCallContext.js';
+export type { CrmCall, CrmCallRefusalCode, CrmTurnContextSource, CrmTurnScope } from './crm/crmCallContext.js';
+export {
+  checkWriteTarget,
+  isLocalHost,
+  parseWriteHostEntry,
+  parseWriteHosts,
+} from './crm/crmWriteGuard.js';
+export type { CrmWriteGuardCode, WriteTargetVerdict } from './crm/crmWriteGuard.js';
+// The write client itself is not exported: only a confirmed draft reaches it.
+export { CRM_IDARIA_TAG, CRM_OPPORTUNITY_FIELD_ALLOWLIST, plainTextToHtml } from './crm/crmWriteClient.js';
+export type { CrmOpportunityValues, CrmWriteErrorCode } from './crm/crmWriteClient.js';
+export { CRM_SETUP_KEYS } from './crm/crmSettings.js';
 
 export {
   odooQueryToolSpec,

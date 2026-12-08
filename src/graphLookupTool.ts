@@ -48,6 +48,12 @@ const GRAPH_LOOKUP_MODELS: Record<OdooScope, ReadonlySet<string>> = {
     'hr.department',
   ]),
   hr: new Set(['hr.employee', 'hr.department']),
+  // integration-odoo 0.9.0: no graph lookup for the CRM scope. The graph
+  // mirrors the MAIN connection's database (entity sync); the CRM reads a
+  // second connection that may be another database (ADR 0421 §6), so a
+  // partner id from the graph need not be the CRM's. The CRM toolkit has no
+  // `query_graph`; the set stays empty so a stray call answers "not allowed".
+  crm: new Set<string>(),
 };
 
 const GraphLookupInputSchema = z.object({

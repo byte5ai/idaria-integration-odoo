@@ -7,7 +7,7 @@ points at this file by convention; do NOT trust your training-memory of
 
 ## Service Registry
 
-This plugin publishes three services on the kernel `ServiceRegistry`:
+This plugin publishes these services on the kernel `ServiceRegistry`:
 
 | Service Name   | TypeScript Type                                | Purpose                                              |
 |----------------|------------------------------------------------|------------------------------------------------------|
@@ -28,7 +28,9 @@ interface OdooSchemaService {
   // Whitelisted models, sorted, with their scope and the tools whose results
   // carry their fields: `odoo_execute`, plus `odoo_query` when
   // `odoo_generic_read_enabled` is on. No network call.
-  listModels(): readonly { model: string; scope: 'hr' | 'accounting'; tools: readonly string[] }[];
+  // `crm` models appear only with the CRM connection configured (0.9.0); a
+  // model in two scopes (`res.partner`) is listed once, under its primary one.
+  listModels(): readonly { model: string; scope: 'hr' | 'accounting' | 'crm'; tools: readonly string[] }[];
   // One `fields_get` (type, relation, string, help) through the same guard as
   // the tools: whitelist, response cache, HR red-line fields left out.
   // Throws OdooSchemaError for a model outside the whitelist; passes an
@@ -42,6 +44,116 @@ interface OdooSchemaService {
 No record is read through this service. The idaria kernel's privacy field
 classification uses it to list relation fields (and what they point to) as
 soon as the integration is activated.
+
+## `odoo.agentToolkit.crm@1` — CRM scope and write path (since 0.9.0, ADR 0421)
+
+Published **only** when the second, optional CRM connection is configured
+(`odoo_crm_url`, `odoo_crm_login`, secret `odoo_crm_api_key`; `odoo_crm_db`
+optional). Without it there are no CRM tools; nothing falls back to the main
+connection. The consumer is the agent plugin `idaria-agent-odoo-crm`: it
+registers the tools and brings the instructions, it cannot widen them.
+
+```typescript
+import type { NativeToolCallContext, WriteCapability } from '@idaria/plugin-api';
+import type { OdooCrmAgentToolkit, OdooCrmTool } from '@idaria/integration-odoo';
+
+interface OdooCrmAgentToolkit {
+  readonly tools: ReadonlyArray<LocalSubAgentTool | OdooCrmTool>;
+  readonly writesOffered: boolean; // the four write tools are in `tools`
+}
+
+interface OdooCrmTool extends LocalSubAgentTool {
+  // Pass the kernel's call context through unchanged as the 2nd argument.
+  handle(input: unknown, context?: NativeToolCallContext): Promise<string>;
+  readonly writeCapabilities?: readonly WriteCapability[]; // set on odoo_crm_confirm
+  // piiFields as on every LocalSubAgentTool: pass to ctx.tools.register.
+}
+```
+
+| Tool | Offered | Does |
+|---|---|---|
+| `odoo_execute` | always (with the CRM connection) | read-only `execute_kw` in the `crm` scope: `crm.lead`, `crm.stage`, `crm.team`, `crm.tag`, `crm.lost.reason`, `mail.activity.type`, `res.partner`, `res.users` (name only: `fields` from `id`, `name`, `display_name` required; other fields, `read_group`, other fields in domain/order (keyword or positional) refused and stripped; a CRM domain may not reach past a user's name through `user_id`, `user_ids`, `create_uid`, `write_uid`, `activity_user_id`). PII annotations for `partner_id`, `user_id`, `contact_name`, `email_from`, `email`, `phone`, `mobile` |
+| `odoo_crm_propose_opportunity` | `odoo_crm_writes_enabled` on **and** the guard passes at activation | validates `name`, `partner_id`, `expected_revenue`, `date_deadline`, `description` (nothing else), reads the partner and up to five open duplicates, stores a draft, returns the preview. Writes nothing |
+| `odoo_crm_propose_note` | as above | validates `lead_id`, `text`, reads the lead, stores a draft with the exact body (text + "— erfasst für …" line), returns the preview. Writes nothing |
+| `odoo_crm_confirm` | as above | no arguments. Executes the open draft of the same key, not in the turn that proposed it, after the live guard check; answers with what was written (id, link, fields) |
+| `odoo_crm_discard` | as above | no arguments. Drops the open draft of the key |
+
+No `query_graph` in this toolkit: the knowledge graph mirrors the main
+connection's database, which need not be the CRM's.
+
+**What is written (ADR 0421 §1).** W1: `crm.lead` `create` with
+`type = opportunity`, `user_id = false`, `tag_ids = [(6, 0, [<idaria tag>])]`,
+no `stage_id` (Odoo's first stage), then a log note "Angelegt durch idaria,
+erfasst für <person>." W2: `message_post` on one `crm.lead` with
+`subtype_xmlid = mail.mt_note`, `message_type = comment`, no `partner_ids`, no
+attachments. Nothing else: no `write`, `unlink`, `action_*`, no
+`mail.mt_comment`, no create on another model. The tag `idaria` must exist in
+Odoo; the plugin never creates it (`crm_tag_missing`).
+
+**Draft key and turn rules (§2–§4).** Key = `agentSlug`, `channelType`,
+`conversationId` (empty in a web chat without one), `callerPrincipalId`. The
+call context handed in must equal the one the kernel's `turnContext` service
+states for the turn (`crm_context_mismatch` otherwise); turn id and the
+unattended mark come from `turnContext` only (manifest
+`optional_requires: turnContext@1`); a placeholder turn id
+(`turnIdIsPlaceholder`, the web chat's outer scope) counts as none. Refused: no `turnContext`
+(`crm_no_turn_context`), no turn id, unattended turn, no agent or caller
+principal (`crm_no_caller`, e.g. a consulted web-chat turn), confirm in the
+proposing turn (`crm_same_turn`). One open draft per key, 15 minutes, used
+once, process memory only.
+
+**Write-target guard (§7).** Checked before every write request against the
+live settings: `odoo_crm_writes_enabled` on; `odoo_crm_write_hosts` (comma or
+whitespace separated, exact host or IP, optional `:port`, no wildcards) not
+empty and naming the CRM host; in test mode (all entries local: `localhost`,
+`127.0.0.0/8`, `::1`, `host.docker.internal`, a name without a dot) the CRM
+host must differ from the `odoo_url` host (loopback aliases such as `localhost`,
+`127.0.0.1`, `::1` and `host.docker.internal` count as one host); the CRM URL must still be the one
+the plugin was activated with. Requests use `redirect: 'manual'`; a redirect
+answer is a failed write. A sent request is never retried.
+
+**Results.** Flat JSON objects, because the privacy shield applies declared
+`piiFields` only to top-level columns and to the columns of one record array:
+
+| Tool | Columns |
+|---|---|
+| propose opportunity | `ok`, `status: 'draft_pending'`, `nothing_written`, `replaced_previous_draft`, `expires_at`, `odoo_host`, `database`, `operation`, `new_name`, `new_partner` (`[id, name]`), `new_expected_revenue`, `new_date_deadline`, `new_description`, `fixed_type`, `fixed_tag`, `fixed_stage`, `fixed_salesperson`, `log_note` (with a `<recorded_for>` placeholder), `recorded_for`, `next_step`, and the record array `duplicates[]` (`duplicate_id`, `duplicate_name`, `duplicate_partner`, `duplicate_stage`, `duplicate_expected_revenue`) |
+| propose note | … `lead_id`, `lead_name`, `lead_partner`, `note_text`, `note_footer` (placeholder), `recorded_for`, `next_step` |
+| confirm | `status: 'written'`, `operation`, `record_model`, `record_id`, `record_url`, the written fields (`name`, `partner`, … or `lead_name`, `lead_partner`, `message_id`, `note_text`), `recorded_for`, for W1 `log_note_id` / `log_note_failed` / `log_note_message` |
+
+Declared PII: `new_partner`, `duplicates[].duplicate_partner`, `lead_partner`,
+`partner`, `recorded_for`. The asking person's name is only in `recorded_for`.
+Text is sent as plain text: `description` (an Html field) is escaped with line
+breaks as `<br>`; a note body is escaped by Odoo 17+ itself and by the plugin on
+older or unknown versions.
+
+Refusal: `{ ok: false, code, message }` with a stable `code` and a fixed
+sentence (ADR 0406). The log has one line per proposed, executed, refused,
+expired and discarded write (agent, principal, operation, record id, host) and,
+for a failure, the error class (`odoo.exceptions.AccessError`), never Odoo's
+message text, field values or note text.
+
+### Odoo rights of the CRM user
+
+A dedicated technical Odoo user (e.g. "idaria CRM"), API key under
+**Profile → Account Security → New API Key**:
+
+| Area | Right |
+|---|---|
+| Sales | **User: All Documents** (*Vertrieb: Benutzer – Alle Dokumente*) |
+| Everything else | none: no Administration, no Accounting/Invoicing, no Employees/HR |
+
+Its rights are the second bound beneath the plugin's allowlist. In Odoo,
+created opportunities and notes show this user as author; the note names the
+person it was recorded for. Create the CRM tag **`idaria`** once (CRM →
+Configuration → Tags).
+
+### Privacy classification
+
+`crm.lead` is a person model in the kernel's catalogue. E-mail and phone
+fields are annotated as personal on every CRM result. Candidates for the
+operator's `non_personal_fields` (ADR 0091) on `crm.lead`: `stage_id`,
+`expected_revenue`, `probability`, `date_deadline`, `tag_ids`, `team_id`.
 
 ## Consumption Pattern
 

@@ -103,6 +103,12 @@ describe('manifest setup field types', () => {
 
   const expected: Record<string, string> = {
     odoo_url: 'url',
+    odoo_crm_url: 'url',
+    odoo_crm_db: 'string',
+    odoo_crm_login: 'string',
+    odoo_crm_api_key: 'secret',
+    odoo_crm_writes_enabled: 'boolean',
+    odoo_crm_write_hosts: 'string',
     openregister_base_url: 'url',
     northdata_base_url: 'url',
     odoo_insecure_tls: 'boolean',

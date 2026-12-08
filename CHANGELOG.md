@@ -1,23 +1,40 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
+
+Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 0405). Contains the CRM scope (ADR 0421), #16 and the changes below.
+
+### CRM scope and the CRM write path (ADR 0421)
+
+- **New scope `crm`** (`src/odooCore.ts`): `crm.lead`, `crm.stage`, `crm.team`, `crm.tag`, `crm.lost.reason`, `mail.activity.type`, `res.partner`, `res.users`. Scopes may now overlap: `scopeForModel` picks the first scope in `SCOPE_ORDER` (accounting, hr, crm), so every model keeps the scope it had (`res.partner` stays `accounting`); `scopesForModel` lists all. Accounting/HR behaviour is unchanged (regression tests).
+- **`res.users` is name-only:** `fields` must be named and limited to `id`, `name`, `display_name`; other fields in `fields`, the domain or `order`, and `read_group`, are refused (`field_not_allowed`), other keys are stripped from the answer.
+- **Second, optional connection** `odoo_crm_url` / `odoo_crm_db` / `odoo_crm_login` / secret `odoo_crm_api_key` for a technical Odoo user with sales rights only. Without it nothing CRM is published. Outbound host `$config.odoo_crm_url`. Entity refs of CRM reads join the `odoo` system only when the CRM connection is the main connection's database. The generic `odoo_query` / `odoo_describe` keep to the main connection's scopes (accounting, hr). `odoo.schema@1` lists the `crm` models with the CRM connection, each model once, and describes them over it.
+- **`odoo.agentToolkit.crm@1`** (`src/crm/`): `odoo_execute` (CRM scope, read-only, PII annotations for partner, salesperson, contact name, e-mail, phone, mobile) and, with `odoo_crm_writes_enabled` on (default **off**) and a guard that passes, `odoo_crm_propose_opportunity`, `odoo_crm_propose_note`, `odoo_crm_confirm`, `odoo_crm_discard`. No `query_graph`: the graph mirrors the main connection's database.
+- **Drafts:** propose writes nothing; it validates the input, reads partner / lead and up to five open duplicates and stores a draft keyed by agent, channel type, conversation and caller principal (15 minutes, used once, process memory only). Confirm takes no arguments, is refused in the proposing turn, in an unattended turn, without a caller principal or without the kernel's `turnContext` (manifest `optional_requires: turnContext@1`, read defensively: any unexpected shape is a refusal), and when the handed call context differs from the kernel's.
+- **Writes:** W1 `crm.lead` `create` with `type = opportunity`, `user_id = false`, tag `idaria`, no `stage_id`, fields `name`, `partner_id`, `expected_revenue`, `date_deadline`, `description` only, then a log note "erfasst für …". W2 `message_post` with `subtype_xmlid = mail.mt_note`, `message_type = comment`, no recipients. No `write`, `unlink`, `action_*`, `mail.mt_comment`, no create on another model: the tag `idaria` must exist in Odoo (`crm_tag_missing` otherwise).
+- **Write-target guard** `odoo_crm_write_hosts` (comma separated host[:port], empty = no write; test mode when all entries are local, then the CRM host must differ from `odoo_url`'s host), checked before every write request against the live settings; `redirect: 'manual'`, a redirect is a failed write; a sent request is never retried.
+- **A shortened `odoo_execute` result stays valid JSON** (all scopes): instead of cutting the JSON string at 60 000 characters, an array keeps its leading records and ends with one `{ _truncated: true, kept, total, … }` marker, an object (`fields_get`) its leading keys. The declared `piiFields` paths resolve on it again; before, a cut result reached the privacy shield as plain text and only the NER detectors saw it.
+- **Security review (before release):** results are flat JSON (preview values as top-level columns, duplicates as the one record array) so the declared `piiFields` apply, and the asking person's name is only in `recorded_for`; `description` goes to Odoo as escaped HTML with `<br>`, a note body is escaped by the plugin below Odoo 17 or on an unknown version; a placeholder turn id counts as none; `res.users` name-only also covers positional `order` and `user_id.<field>`-style traversals in CRM domains; logs carry error classes, never Odoo's message text; invalid `odoo_crm_write_hosts` entries are reported at activation; the write client is not exported; in test mode loopback aliases (`localhost`, `127.x`, `::1`, `host.docker.internal`) count as one host for the same-host block.
+- Tool results carry a stable `code` and a fixed sentence (ADR 0406); one log line per proposed, executed, refused, expired and discarded write, without field values or note text.
+- `INTEGRATION.md`: the toolkit contract, the Odoo rights of the CRM user (*Sales: User – All Documents*, nothing else) and the `non_personal_fields` candidates for `crm.lead`.
+
 
 ### TLS trust per host and a declared request budget (#16)
 
 - **`odoo_insecure_tls` help text** now points to the kernel's per-plugin TLS trust (ADR 0395, byte5ai/idaria#2381): for an Odoo with a private CA or a self-signed certificate the operator opens the plugin in the operator UI, section "TLS trust", chooses the Odoo host and adds the CA certificate (PEM). Verification stays on; `NODE_EXTRA_CA_CERTS` for the whole kernel is no longer needed. The activation warning says the same. The field still has no effect and is **removed in the release after next**, so a stored value does not trip anything during the update.
-- **Request budget declared:** `permissions.network.rate_limit_per_minute: 120` (kernel default without a declaration 60, cap 600). One budget covers every Odoo, OpenRegister and NorthData request. Derivation:
+- **Request budget declared:** `permissions.network.rate_limit_per_minute: 120` (kernel default without a declaration 60, cap 600). One budget covers every Odoo, OpenRegister and NorthData request, the CRM connection included. Derivation:
 
   | Share / min | Consumer | Basis |
   |---|---|---|
   | 40 | entity sync | paced client, `ENTITY_SYNC_REQUESTS_PER_MINUTE` (unchanged); a full run is ~60 `search_read` pages (5 000 partners / 100 + five small models) |
   | 30 | `odoo.schema` seeding | one `fields_get` per whitelisted model (23 today, ~30 with the CRM scope) plus `authenticate`, once per activation, cached afterwards |
-  | 30 | CRM turns (planned 0.9.0 scope) | ~3 concurrent turns x ~10 requests (lead/partner reads, stage/tag lookups, `create` + `message_post`) |
+  | 30 | CRM turns | ~3 concurrent turns x ~10 requests (lead/partner reads, stage/tag lookups, `create` + `message_post`) |
   | 20 | headroom | accounting/HR turns, `enrich_company` (OpenRegister/NorthData keep their own 2 rps limits) |
 
   A request past the budget still waits and retries (5/10/20/30 s) instead of failing.
 - **Each outbound host once:** the literal `api.openregister.de` and `www.northdata.com` entries are gone. The kernel seeds a setup field's default into the install config, so `$config.openregister_base_url` / `$config.northdata_base_url` already resolve to those hosts and `declared.network_hosts` (grants view, TLS trust host picker) listed each twice. An install whose config has no value for these fields at all (not reachable through install or configure) would have `enrich_company` refused; saving the plugin settings once fixes it.
 - `ODOO_INSECURE_TLS` is gone from `OdooClientConfig` (`src/kernel-types.ts`); the kernel no longer has that setting, and `OdooClient.fromConfig` no longer reads it.
-- `compat.core` stays `>=1.121.0 <2.0`: plugin-api 1.121.0 (kernel v0.276.0) contains the TLS trust grant and the manifest budget (plugin-api 1.119.0). No version bump here; it ships with 0.9.0.
+- `compat.core` stays `>=1.121.0 <2.0`: plugin-api 1.121.0 (kernel v0.276.0) contains the TLS trust grant and the manifest budget (plugin-api 1.119.0).
 
 ### Build against the SDK packages from npm (ADR 0405)
 
@@ -25,7 +42,7 @@
 - `compat.core` is now `>=1.121.0 <2.0`: the lower bound equals the plugin-api devDependency, and `npm run package` fails when they drift apart (ADR 0405 §8).
 - The `query_graph` tool of the published agent toolkits (`odoo.agentToolkit.{accounting,hr}`) is a local copy of the kernel's `createGraphLookupTool` (`src/graphLookupTool.ts`) instead of an import from `@idaria/verifier`. Name, description, input schema, model whitelists, defaults and answers are unchanged. The kernel export goes away later (byte5ai/idaria#2545).
 - `@idaria/verifier` is no longer a peer or dev dependency, `@idaria/orchestrator` no longer a dev dependency: the tests take the turn id for the `EntityRefBus` from a local `AsyncLocalStorage` helper.
-- No version bump in this change. **Rollout:** the next release of this plugin installs only on idaria core v0.276.0 or newer (the first release with plugin-api 1.121.0). idaria.byte5.net runs v0.267, so publish to the Hub only after its next deploy / with the orchestrator's go.
+- **Rollout:** this release installs only on idaria core v0.276.0 or newer (the first release with plugin-api 1.121.0). Publish to the Hub only after idaria.byte5.net runs v0.276 or newer, with the orchestrator's go.
 
 ### Packaging: `npm run package` compiles from a clean `dist/`
 
