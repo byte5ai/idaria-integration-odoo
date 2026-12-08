@@ -10,6 +10,10 @@
 - `@idaria/verifier` is no longer a peer or dev dependency, `@idaria/orchestrator` no longer a dev dependency: the tests take the turn id for the `EntityRefBus` from a local `AsyncLocalStorage` helper.
 - No version bump in this change. **Rollout:** the next release of this plugin installs only on idaria core v0.276.0 or newer (the first release with plugin-api 1.121.0). idaria.byte5.net runs v0.267, so publish to the Hub only after its next deploy / with the orchestrator's go.
 
+### Packaging: `npm run package` compiles from a clean `dist/`
+
+- `scripts/build-zip.mjs` now drops this version's old ZIP, empties `dist/`, drops `*.tsbuildinfo` and runs `tsc` itself before staging, and stops on type errors, so the ZIP can no longer miss a module or carry files of deleted sources (byte5ai/idaria-plugin-starter#15). `npm run build` beforehand is no longer needed. `composite` is gone from `tsconfig.json` (no project references). The ZIP from a clean checkout is unchanged. No version or floor change.
+
 ## 0.8.0
 
 <!-- rebrand-keep:start -->
