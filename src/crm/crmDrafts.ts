@@ -44,6 +44,8 @@ export interface CrmNoteDraft extends CrmDraftBase {
   readonly leadId: number;
   readonly leadName: string;
   readonly leadPartner: unknown;
+  /** The note text as proposed (without the "recorded for" line). */
+  readonly text: string;
   /** The exact body sent: the note text and the "recorded for" line. */
   readonly body: string;
 }

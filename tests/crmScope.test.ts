@@ -119,6 +119,8 @@ describe('CRM scope — res.users is name-only', () => {
     ['email in the domain', 'search', [[['email', '=', 'a@b.c']]], {}],
     ['dotted path in the domain', 'search_count', [[['partner_id.email', '=', 'a@b.c']]], {}],
     ['login in order', 'search', [[]], { order: 'login asc' }],
+    ['login as positional order of search', 'search', [[], 0, 10, 'login asc'], {}],
+    ['login as positional order of search_read', 'search_read', [[], ['name'], 0, 10, 'login'], {}],
   ];
   for (const [label, method, args, kwargs] of refused) {
     it(`refuses ${label} without calling Odoo`, async () => {
@@ -134,6 +136,39 @@ describe('CRM scope — res.users is name-only', () => {
     assert.equal(outcome.ok, false);
     if (!outcome.ok) assert.equal(outcome.error.kind, 'method_not_allowed');
     assert.equal(calls.length, 0);
+  });
+});
+
+describe('CRM scope — no way past a user name through a relation', () => {
+  for (const field of ['user_id.login', 'create_uid.email', 'write_uid.partner_id', 'activity_user_id.login', 'user_ids.login', 'user_id.partner_id.email']) {
+    it(`refuses ${field} in a crm.lead domain`, async () => {
+      const calls: Call[] = [];
+      const outcome = await executeOdoo(
+        { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', 'x']]], kwargs: {} },
+        { client: stubClient(() => 0, calls), entityRefBus: newBus() },
+      );
+      assert.equal(outcome.ok, false, field);
+      if (!outcome.ok) assert.equal(outcome.error.kind, 'field_not_allowed');
+      assert.equal(calls.length, 0);
+    });
+  }
+
+  it('allows user_id.name and plain user_id', async () => {
+    for (const field of ['user_id.name', 'user_id.display_name', 'user_id']) {
+      const outcome = await executeOdoo(
+        { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', 'x']]], kwargs: {} },
+        { client: stubClient(() => 0), entityRefBus: newBus() },
+      );
+      assert.equal(outcome.ok, true, field);
+    }
+  });
+
+  it('leaves accounting domains unchanged', async () => {
+    const outcome = await executeOdoo(
+      { scope: 'accounting', model: 'account.move', method: 'search_count', positionalArgs: [[['invoice_user_id.login', '=', 'x']]], kwargs: {} },
+      { client: stubClient(() => 0), entityRefBus: newBus() },
+    );
+    assert.equal(outcome.ok, true);
   });
 });
 

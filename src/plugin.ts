@@ -70,7 +70,7 @@ import {
   NO_ENTITY_REFS,
   type OdooCrmAgentToolkit,
 } from './crm/crmToolkit.js';
-import { CrmWriteClient } from './crm/crmWriteClient.js';
+import { parseWriteHosts } from './crm/crmWriteGuard.js';
 
 /**
  * @idaria/integration-odoo — plugin entry point.
@@ -611,19 +611,24 @@ async function activateCrm(
       mainUrl: readString(ctx.config.get<unknown>('odoo_url'), '').trim() || undefined,
     }),
     activationCrmUrl: settings.url,
-    writeClient: (checkTarget, database) =>
-      new CrmWriteClient({
-        fetchImpl: odooFetchFromContext(ctx),
-        checkTarget,
-        db: database,
-        login: settings.login,
-        apiKey: settings.apiKey,
-        maxBytes: settings.maxBytes,
-      }),
+    writeConnection: {
+      fetchImpl: odooFetchFromContext(ctx),
+      login: settings.login,
+      apiKey: settings.apiKey,
+      maxBytes: settings.maxBytes,
+    },
     log: (msg) => {
       ctx.log(msg);
     },
   });
+  // An entry that is not a plain host[:port] never allows a write; say so
+  // instead of dropping it silently.
+  const { invalid } = parseWriteHosts(ctx.config.get<unknown>(CRM_SETUP_KEYS.writeHosts));
+  if (invalid.length > 0) {
+    warn(
+      `[odoo-crm] ${CRM_SETUP_KEYS.writeHosts}: ${String(invalid.length)} entr${invalid.length === 1 ? 'y is' : 'ies are'} not an exact host[:port] and allow no write: ${invalid.map((e) => JSON.stringify(e.slice(0, 80))).join(', ')}`,
+    );
+  }
   const dispose = ctx.services.provide<OdooCrmAgentToolkit>(ODOO_AGENT_TOOLKIT_SERVICE_NAMES.crm, toolkit);
   ctx.log(
     `[odoo-crm] '${ODOO_AGENT_TOOLKIT_SERVICE_NAMES.crm}' published (login=${settings.login}, same database as main=${String(sameDatabase)}, turnContext=${turns ? 'yes' : 'no'}, write tools=${toolkit.writesOffered ? 'offered' : 'not offered'})`,

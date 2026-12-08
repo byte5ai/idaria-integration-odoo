@@ -82,6 +82,8 @@ class OdooRefusal extends Error {}
  */
 export class CrmWriteClient {
   private uid: number | undefined;
+  /** `null` = not asked yet. */
+  private major: number | undefined | null = null;
 
   constructor(private readonly opts: CrmWriteClientOptions) {}
 
@@ -100,36 +102,61 @@ export class CrmWriteClient {
     if (values.partnerId !== undefined) vals['partner_id'] = values.partnerId;
     if (values.expectedRevenue !== undefined) vals['expected_revenue'] = values.expectedRevenue;
     if (values.dateDeadline !== undefined) vals['date_deadline'] = values.dateDeadline;
-    if (values.description !== undefined) vals['description'] = values.description;
+    // `crm.lead.description` is an Html field: the ORM stores a string as
+    // HTML (sanitised, but links and images survive). The text is escaped and
+    // its line breaks kept, so nothing the model wrote renders as markup.
+    if (values.description !== undefined) vals['description'] = plainTextToHtml(values.description);
     const created = await this.callKw('crm.lead', 'create', [vals], {}, 'write');
     const leadId = Array.isArray(created) ? created[0] : created;
     if (typeof leadId !== 'number' || !Number.isInteger(leadId) || leadId <= 0) {
-      throw new CrmWriteError('crm_outcome_unknown', `create answered ${JSON.stringify(created).slice(0, 80)}`);
+      throw new CrmWriteError('crm_outcome_unknown', `create answered a ${typeof created}`);
     }
     try {
       const noteId = await this.postNote(leadId, recordedForNote);
       return { leadId, noteId };
     } catch (err) {
       const noteError =
-        err instanceof CrmWriteError ? err : new CrmWriteError('crm_outcome_unknown', errorText(err));
+        err instanceof CrmWriteError ? err : new CrmWriteError('crm_outcome_unknown', errorClass(err));
       return { leadId, noteId: undefined, noteError };
     }
   }
 
-  /** W2: an internal log note (never `mail.mt_comment`, no recipients). */
+  /**
+   * W2: an internal log note (never `mail.mt_comment`, no recipients). The
+   * body is plain text. Odoo 17 and later escape a plain-string body
+   * themselves (HTML needs `Markup`, which RPC cannot send); older versions
+   * store it as HTML, so there the plugin escapes it. An unknown version is
+   * escaped too: double escaping shows entities, never markup.
+   */
   async postNote(leadId: number, body: string): Promise<number> {
+    const major = await this.serverMajor();
+    const sent = major !== undefined && major >= 17 ? body : plainTextToHtml(body);
     const posted = await this.callKw(
       'crm.lead',
       'message_post',
       [[leadId]],
-      { body, message_type: 'comment', subtype_xmlid: 'mail.mt_note' },
+      { body: sent, message_type: 'comment', subtype_xmlid: 'mail.mt_note' },
       'write',
     );
     const id = Array.isArray(posted) ? posted[0] : posted;
     if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
-      throw new CrmWriteError('crm_outcome_unknown', `message_post answered ${JSON.stringify(posted).slice(0, 80)}`);
+      throw new CrmWriteError('crm_outcome_unknown', `message_post answered a ${typeof posted}`);
     }
     return id;
+  }
+
+  /** Odoo's major version (`common.version`), or `undefined`. */
+  private async serverMajor(): Promise<number | undefined> {
+    if (this.major !== null) return this.major;
+    try {
+      const info = await this.rpc({ service: 'common', method: 'version', args: [] }, 'read');
+      const first = isRecord(info) && Array.isArray(info['server_version_info']) ? info['server_version_info'][0] : undefined;
+      this.major = typeof first === 'number' && Number.isInteger(first) ? first : undefined;
+    } catch (err) {
+      if (err instanceof CrmWriteError && err.code === 'crm_target_refused') throw err;
+      this.major = undefined;
+    }
+    return this.major;
   }
 
   /** The id of the existing `idaria` tag. The plugin never creates it. */
@@ -191,7 +218,7 @@ export class CrmWriteClient {
     } catch (err) {
       // Refused by ctx.http before sending (host, budget) or a network error:
       // for a write the request may have reached Odoo.
-      throw new CrmWriteError(kind === 'write' ? 'crm_outcome_unknown' : 'crm_odoo_refused', errorText(err));
+      throw new CrmWriteError(kind === 'write' ? 'crm_outcome_unknown' : 'crm_odoo_refused', errorClass(err));
     }
     if (response.status >= 300 && response.status < 400) {
       throw new CrmWriteError('crm_redirect_refused', `HTTP ${String(response.status)}`);
@@ -200,7 +227,7 @@ export class CrmWriteClient {
       return await this.readResult(response);
     } catch (err) {
       if (err instanceof OdooRefusal) throw new CrmWriteError('crm_odoo_refused', err.message);
-      throw new CrmWriteError(kind === 'write' ? 'crm_outcome_unknown' : 'crm_odoo_refused', errorText(err));
+      throw new CrmWriteError(kind === 'write' ? 'crm_outcome_unknown' : 'crm_odoo_refused', errorClass(err));
     }
   }
 
@@ -216,14 +243,35 @@ export class CrmWriteClient {
   }
 }
 
-function odooErrorMessage(error: unknown): string {
-  if (typeof error !== 'object' || error === null) return 'Odoo error';
-  const data = (error as Record<string, unknown>)['data'];
-  const message =
-    typeof data === 'object' && data !== null ? (data as Record<string, unknown>)['message'] : undefined;
-  return typeof message === 'string' ? message.slice(0, 300) : 'Odoo error';
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function errorText(err: unknown): string {
-  return (err instanceof Error ? `${err.name}: ${err.message}` : String(err)).slice(0, 300);
+/**
+ * The exception class Odoo named (`odoo.exceptions.AccessError`), never its
+ * message: an Odoo message can quote field values (ADR 0421 §6).
+ */
+function odooErrorMessage(error: unknown): string {
+  const data = isRecord(error) ? error['data'] : undefined;
+  const name = isRecord(data) ? data['name'] : undefined;
+  return typeof name === 'string' && /^[\w.]{1,120}$/.test(name) ? name : 'odoo_error';
+}
+
+/** The class of a local error (and a network cause code), never its message. */
+function errorClass(err: unknown): string {
+  if (!(err instanceof Error)) return 'non_error_thrown';
+  const cause = (err as { cause?: unknown }).cause;
+  const code = isRecord(cause) && typeof cause['code'] === 'string' ? cause['code'] : undefined;
+  return code ? `${err.name} (${code.slice(0, 40)})` : err.name;
+}
+
+/** Plain text as safe HTML: escaped, line breaks kept, one paragraph. */
+export function plainTextToHtml(text: string): string {
+  const escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+  return `<p>${escaped.replace(/\r?\n/g, '<br>')}</p>`;
 }

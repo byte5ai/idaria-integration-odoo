@@ -110,13 +110,22 @@ export function readTurnScope(service: unknown): CrmTurnScope | 'absent' | 'unre
   if (scope === undefined) return { turnId: undefined, unattended: false, toolCall: undefined };
   if (!isRecord(scope)) return 'unreadable';
   const turnId = scope['turnId'];
+  const placeholder = scope['turnIdIsPlaceholder'];
   const unattended = scope['mcpUnattended'];
   const toolCall = scope['toolCall'];
   if (turnId !== undefined && typeof turnId !== 'string') return 'unreadable';
+  if (placeholder !== undefined && typeof placeholder !== 'boolean') return 'unreadable';
   if (unattended !== undefined && typeof unattended !== 'boolean') return 'unreadable';
   const parsedToolCall = toolCall === undefined ? undefined : readToolCall(toolCall);
   if (toolCall !== undefined && parsedToolCall === undefined) return 'unreadable';
-  return { turnId, unattended: unattended === true, toolCall: parsedToolCall };
+  // A placeholder id (the web chat's outer scope, `http-chat-<scope>`) is the
+  // same for every turn of a session: it cannot tell the proposing turn from
+  // a later one, so it counts as no turn id.
+  return {
+    turnId: placeholder === true ? undefined : turnId,
+    unattended: unattended === true,
+    toolCall: parsedToolCall,
+  };
 }
 
 export function resolveCrmCall(
