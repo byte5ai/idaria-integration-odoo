@@ -4,6 +4,11 @@
 
 Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 0405). Contains the CRM scope (ADR 0421), #16 and the changes below.
 
+### HR red lines on every path of a request
+
+- In the HR scope the red-line fields (pay, identity and bank data, private and emergency contact data, attendance credentials) are refused wherever a request names them: domain, `fields`, `groupby`, aggregates (`alias:agg(field)`, `field:agg`) and `order`, also behind a relation (`contract_id.wage`) and behind the private address partner (Odoo 16 and older) beyond who it is. Fields named `private_*` or `emergency_*` count as red lines and are dropped from results as well.
+- The HR scope accepts the same request shape as the accounting and CRM scopes.
+
 ### Payroll accounts and private employee contacts are not part of the accounting scope (ADR 0424)
 
 - Payroll accounts, payroll journals and private employee contacts are not part of the accounting scope. The generic tools, the accounting toolkit and the `odoo.client` facade leave out these accounts and journals, every journal entry in a payroll journal or with a line on a payroll account (with its lines and payments), and private employee contacts (Odoo 16 and older: partners of type `private` and employee home addresses that serve as nothing else; from Odoo 17 on the private address belongs to the employee and work contacts stay). This holds for searches, counts and `read_group` sums, and for `read` by id. HR reads them through `@idaria/agent-odoo-hr`.
