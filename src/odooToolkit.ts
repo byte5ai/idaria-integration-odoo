@@ -33,8 +33,8 @@ const MAX_OUTPUT_CHARS = 60_000;
  * the id (`[0]`), so an employee name is tokenised as a whole unit
  * before it reaches the public LLM and restored — identity-stable,
  * homonym-safe — on the way back. This is what fixes the live
- * HR-Urlaubsranking leak where `employee_id: [116, "<first> <last>"]`
- * surfaced as `«PERSON_53» <last>` (partial-name leak) or invented
+ * HR-Urlaubsranking leak where `employee_id: [116, "Matthias Bärwald"]`
+ * surfaced as `«PERSON_53» Bärwald` (partial-name leak) or invented
  * "Platz N" labels.
  *
  * Person-reference many2one fields and contact scalars of the scope's
