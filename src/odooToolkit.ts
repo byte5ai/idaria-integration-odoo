@@ -182,7 +182,7 @@ export function createOdooExecuteTool(
           ? '`res.users` is readable for its name only: name `fields` from id, name, display_name; other fields, `read_group` and reads without `fields` are rejected. Opportunities are `crm.lead` records with `type = opportunity`.'
           : '',
         scope === 'crm'
-          ? `\`mail.message\` holds the notes and messages of an opportunity (its chatter): only search, search_read and search_count; the domain must contain ['model', '=', 'crm.lead'] and ['res_id', '=', <lead id>] (or 'in' a list of lead ids), joined by AND only; name \`fields\` from ${[...MAIL_MESSAGE_ALLOWED_FIELDS].join(', ')}. message_type 'comment' with subtype 'Note' is an internal log note.`
+          ? `\`mail.message\` gives the internal log notes of an opportunity, nothing else: messages and e-mails of the chatter are not readable. Only search, search_read and search_count; the domain must contain ['model', '=', 'crm.lead'] and ['res_id', '=', <lead id>] (or 'in' a list of lead ids), joined by AND only; the plugin adds the note filter itself (do not filter on message_type or subtype_id); name \`fields\` from ${[...MAIL_MESSAGE_ALLOWED_FIELDS].join(', ')}.`
           : '',
       ]
         .filter((s) => s.length > 0)

@@ -173,55 +173,114 @@ describe('CRM scope — no way past a user name through a relation', () => {
   });
 });
 
-describe('CRM scope — mail.message is the chatter of crm.lead only (E2E B3)', () => {
+describe('CRM scope — mail.message gives internal log notes of crm.lead only (E2E B3, ADR 0429)', () => {
+  const NOTE_SUBTYPE = 2;
   const PIN = [['model', '=', 'crm.lead'], ['res_id', '=', 48]];
   const FIELDS = ['id', 'date', 'body', 'subtype_id', 'message_type', 'author_id', 'res_id'];
-  const run = async (method: string, positionalArgs: unknown[], kwargs: Record<string, unknown>, result: unknown = []) => {
+  const NOTE_PINS = [['message_type', '=', 'comment'], ['subtype_id', '=', NOTE_SUBTYPE]];
+  const note = (id: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    date: '2026-12-08 09:00:00',
+    body: `<p>Notiz ${String(id)}</p>`,
+    subtype_id: [NOTE_SUBTYPE, 'Note'],
+    message_type: 'comment',
+    author_id: [3, 'idaria CRM'],
+    model: 'crm.lead',
+    res_id: 48,
+    ...extra,
+  });
+  /** One chatter as Odoo would hold it: a note, a message, a filed e-mail, a notification, a note on another model. */
+  const CHATTER = [
+    note(129),
+    note(130, { subtype_id: [1, 'Discussions'], body: '<p>Nachricht an Follower</p>' }),
+    note(131, { message_type: 'email', subtype_id: false, body: '<p>Mail vom Kunden</p>', email_from: 'kunde@example.com' }),
+    note(132, { message_type: 'notification', subtype_id: [5, 'Opportunity Created'] }),
+    note(133, { model: 'hr.employee', res_id: 48 }),
+  ];
+  const run = async (
+    method: string,
+    positionalArgs: unknown[],
+    kwargs: Record<string, unknown>,
+    result: unknown = [],
+    opts: { subtypeRef?: unknown } = {},
+  ) => {
     const calls: Call[] = [];
     const published: unknown[] = [];
+    const client = stubClient((c) => {
+      if (c.model !== 'ir.model.data') return result;
+      if (opts.subtypeRef instanceof Error) throw opts.subtypeRef;
+      return opts.subtypeRef ?? ['mail.message.subtype', NOTE_SUBTYPE];
+    }, calls);
     const outcome = await executeOdoo(
       { scope: 'crm', model: 'mail.message', method, positionalArgs, kwargs },
-      { client: stubClient(() => result, calls), entityRefBus: { publish: (ref) => published.push(ref) } },
+      { client, entityRefBus: { publish: (ref) => published.push(ref) } },
     );
-    return { outcome, calls, published };
+    const messageCalls = calls.filter((c) => c.model === 'mail.message');
+    return { outcome, calls, messageCalls, published };
   };
 
-  it('reads the notes of one lead and keeps only the allowed fields', async () => {
-    const { outcome, calls, published } = await run('search_read', [PIN], { fields: FIELDS, order: 'date desc', limit: 20 }, [
-      { id: 129, date: '2026-12-08 09:00:00', body: '<p>Termin im Januar</p>', subtype_id: [2, 'Note'], message_type: 'comment', author_id: [3, 'idaria CRM'], res_id: 48, partner_ids: [7], email_from: 'x@example.com' },
-    ]);
+  it('resolves mail.mt_note by its xmlid and pins every domain to notes', async () => {
+    const { calls, messageCalls } = await run('search_read', [PIN], { fields: FIELDS, order: 'date desc', limit: 20 }, []);
+    assert.deepEqual(calls[0], {
+      model: 'ir.model.data',
+      method: 'check_object_reference',
+      positionalArgs: ['mail', 'mt_note'],
+      kwargs: {},
+    });
+    assert.deepEqual(messageCalls[0]?.positionalArgs[0], [...PIN, ...NOTE_PINS]);
+    assert.deepEqual(messageCalls[0]?.kwargs['fields'], [...FIELDS, 'model']);
+    // search_count counts notes only: the pin is in the domain Odoo gets, not a row filter.
+    const count = await run('search_count', [], { domain: PIN }, 1);
+    assert.deepEqual(count.messageCalls[0]?.kwargs['domain'], [...PIN, ...NOTE_PINS]);
+    assert.equal(count.outcome.ok && count.outcome.result, 1);
+    const positionalCount = await run('search_count', [PIN], {}, 1);
+    assert.deepEqual(positionalCount.messageCalls[0]?.positionalArgs, [[...PIN, ...NOTE_PINS]]);
+    const ids = await run('search', [PIN, 0, 10], {}, [129]);
+    assert.deepEqual(ids.messageCalls[0]?.positionalArgs, [[...PIN, ...NOTE_PINS], 0, 10]);
+  });
+
+  it('delivers only the note when the chatter also holds a message, an e-mail and a notification', async () => {
+    const { outcome, published } = await run('search_read', [PIN], { fields: FIELDS }, CHATTER);
     assert.equal(outcome.ok, true);
-    assert.equal(calls.length, 1);
     if (outcome.ok) {
-      assert.deepEqual(outcome.result, [
-        { id: 129, date: '2026-12-08 09:00:00', body: '<p>Termin im Januar</p>', subtype_id: [2, 'Note'], message_type: 'comment', author_id: [3, 'idaria CRM'], res_id: 48 },
-      ]);
+      const { model: _model, ...expected } = note(129);
+      void _model;
+      assert.deepEqual(outcome.result, [expected]);
     }
     assert.deepEqual(published, [], 'messages are no graph entities');
   });
 
-  it('drops a row of another model if Odoo returned one', async () => {
-    const { outcome } = await run('search_read', [PIN], { fields: [...FIELDS, 'model'] }, [
-      { id: 1, model: 'crm.lead', res_id: 48, body: 'ok' },
-      { id: 2, model: 'hr.employee', res_id: 48, body: 'secret' },
-    ]);
+  it('returns only the fields asked for, also when it read more to check the rows', async () => {
+    const { outcome, messageCalls } = await run('search_read', [PIN, ['body']], {}, CHATTER);
+    assert.deepEqual(messageCalls[0]?.positionalArgs[1], ['body', 'model', 'message_type', 'subtype_id']);
     assert.equal(outcome.ok, true);
-    if (outcome.ok) assert.deepEqual((outcome.result as Array<{ id: number }>).map((r) => r.id), [1]);
+    if (outcome.ok) assert.deepEqual(outcome.result, [{ body: '<p>Notiz 129</p>' }]);
   });
 
-  it('allows several leads, positional fields, search, search_count and fields_get', async () => {
+  it('allows several leads, a leading & and a repeated message_type = comment', async () => {
     const several = [['model', '=', 'crm.lead'], ['res_id', 'in', [19, 48]], ['message_type', '=', 'comment']];
     for (const [method, args, kwargs] of [
       ['search_read', [several, FIELDS], {}],
       ['search_read', [['&', ...PIN]], { fields: ['body'] }],
-      ['search', [PIN], {}],
-      ['search_count', [], { domain: PIN }],
       ['fields_get', [], {}],
     ] as Array<[string, unknown[], Record<string, unknown>]>) {
-      const { outcome } = await run(method, args, kwargs, method === 'search_count' ? 1 : []);
+      const { outcome } = await run(method, args, kwargs, []);
       assert.equal(outcome.ok, true, `${method} ${JSON.stringify(args)}`);
     }
   });
+
+  for (const [label, subtypeRef] of [
+    ['Odoo refuses the lookup', new Error('AccessError')],
+    ['the xmlid names another model', ['res.partner', 2]],
+    ['no id comes back', false],
+  ] as Array<[string, unknown]>) {
+    it(`reads nothing when the note subtype cannot be resolved: ${label}`, async () => {
+      const { outcome, messageCalls } = await run('search_read', [PIN], { fields: ['body'] }, CHATTER, { subtypeRef });
+      assert.equal(outcome.ok, false);
+      if (!outcome.ok) assert.equal(outcome.error.kind, 'domain_not_allowed');
+      assert.equal(messageCalls.length, 0);
+    });
+  }
 
   const refused: Array<[string, string, unknown[], Record<string, unknown>, string]> = [
     ['read by ids (any model)', 'read', [[129]], { fields: ['body'] }, 'method_not_allowed'],
@@ -238,6 +297,9 @@ describe('CRM scope — mail.message is the chatter of crm.lead only (E2E B3)', 
     ['an OR widening the pin', 'search_read', [['|', ...PIN]], { fields: ['body'] }, 'domain_not_allowed'],
     ['a NOT', 'search_read', [['!', ['model', '=', 'crm.lead'], ['res_id', '=', 48]]], { fields: ['body'] }, 'domain_not_allowed'],
     ['a pinned keyword domain next to an open positional one', 'search_read', [[]], { domain: PIN, fields: ['body'] }, 'domain_not_allowed'],
+    ['e-mails by message_type', 'search_read', [[...PIN, ['message_type', '=', 'email']]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['message_type in a list', 'search_read', [[...PIN, ['message_type', 'in', ['comment', 'email']]]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['a subtype of its own', 'search_read', [[...PIN, ['subtype_id', '=', 1]]], { fields: ['body'] }, 'domain_not_allowed'],
     ['without fields', 'search_read', [PIN], {}, 'field_not_allowed'],
     ['partner_ids in fields', 'search_read', [PIN], { fields: ['body', 'partner_ids'] }, 'field_not_allowed'],
     ['email_from in fields', 'search_read', [PIN, ['email_from']], {}, 'field_not_allowed'],
@@ -271,12 +333,14 @@ describe('CRM scope — mail.message is the chatter of crm.lead only (E2E B3)', 
     const answer = await tool.handle({ model: 'mail.message', method: 'search_read', positional_args: [[]], kwargs: { fields: ['body'] } });
     assert.match(answer, /domain_not_allowed/);
     assert.match(answer, /'model', '=', 'crm\.lead'/);
+    const typeAnswer = await tool.handle({ model: 'mail.message', method: 'search_read', positional_args: [[...PIN, ['message_type', '=', 'email']]], kwargs: { fields: ['body'] } });
+    assert.match(typeAnswer, /only internal log notes are readable/);
     const fieldAnswer = await tool.handle({ model: 'mail.message', method: 'search_read', positional_args: [PIN], kwargs: { fields: ['email_from'] } });
     assert.match(fieldAnswer, /field_not_allowed/);
     assert.match(fieldAnswer, /Allowed: id, date, body/);
     const readAnswer = await tool.handle({ model: 'mail.message', method: 'read', positional_args: [[129]], kwargs: { fields: ['body'] } });
     assert.match(readAnswer, /method_not_allowed — read\. Allowed on mail\.message: search, search_read, search_count, fields_get\./);
-    assert.match(tool.spec.description, /mail\.message/);
+    assert.match(tool.spec.description, /internal log notes of an opportunity, nothing else/);
   });
 });
 

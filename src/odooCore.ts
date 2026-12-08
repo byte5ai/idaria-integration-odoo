@@ -2,6 +2,9 @@ import type { OdooClient } from './odooClient.js';
 import type { EntityRefBus } from './kernel-types.js';
 import { extractOdooEntityRefs } from './odooEntityExtractor.js';
 import { isCacheable, type OdooResponseCache } from './odooResponseCache.js';
+import { MAIL_MESSAGE_ALLOWED_FIELDS, MAIL_MESSAGE_MODEL, NOTE_MESSAGE_TYPE, pinToNotes } from './crm/crmNotes.js';
+
+export { MAIL_MESSAGE_ALLOWED_FIELDS, MAIL_MESSAGE_MODEL } from './crm/crmNotes.js';
 
 export type OdooScope = 'accounting' | 'hr' | 'crm';
 
@@ -99,8 +102,9 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
     'crm.tag',
     'crm.lost.reason',
     'mail.activity.type',
-    // E2E finding B3: the chatter of an opportunity, read-only and pinned to
-    // `crm.lead` records ({@link checkMailMessageRequest}).
+    // E2E finding B3: the internal log notes of an opportunity, read-only,
+    // pinned to `crm.lead` records and to notes ({@link checkMailMessageRequest},
+    // `crm/crmNotes.ts`). Messages and e-mails of the chatter are not read.
     'mail.message',
     'res.partner',
     'res.users',
@@ -115,21 +119,6 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
  */
 export const RES_USERS_ALLOWED_FIELDS: ReadonlySet<string> = new Set(['id', 'name', 'display_name']);
 
-/**
- * The only `mail.message` fields a request may name and a result keeps (CRM
- * scope): when, what, which kind, who wrote it, on which record. No
- * recipients, no e-mail addresses, no attachments, no tracking values.
- */
-export const MAIL_MESSAGE_ALLOWED_FIELDS: ReadonlySet<string> = new Set([
-  'id',
-  'date',
-  'body',
-  'subtype_id',
-  'message_type',
-  'author_id',
-  'model',
-  'res_id',
-]);
 
 /** The field allowlist of a model that has one (`res.users`, `mail.message`). */
 export function allowedFieldsOf(model: string): ReadonlySet<string> {
@@ -142,9 +131,6 @@ export function allowedMethodsOf(model: string): ReadonlySet<string> {
   if (model === 'res.users') return RES_USERS_ALLOWED_METHODS;
   return ALLOWED_METHODS;
 }
-
-/** The only model whose messages the CRM scope reads. */
-export const MAIL_MESSAGE_MODEL = 'crm.lead';
 
 /**
  * Methods allowed on `mail.message`. No `read`: ids can name a message of any
@@ -257,6 +243,14 @@ export async function executeOdoo(
     const refusal = checkCrmUserTraversal(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
+  // Internal log notes only: the plugin adds the note pin and filters rows.
+  let noteFilter: ((result: unknown) => unknown) | undefined;
+  if (args.model === 'mail.message' && args.method !== 'fields_get') {
+    const notes = await pinToNotes(args, deps.client);
+    if (!notes.ok) return { ok: false, error: { kind: 'domain_not_allowed', model: args.model, reason: notes.reason } };
+    args = notes.request;
+    noteFilter = notes.filter;
+  }
 
   // Whitelist cache for slow-changing lookups (chart-of-accounts, journals,
   // departments, fields_get …). We cache **before** red-line stripping so a
@@ -304,8 +298,8 @@ export async function executeOdoo(
   if (args.model === 'res.users' && args.method !== 'fields_get') {
     result = keepFields(result, RES_USERS_ALLOWED_FIELDS);
   }
-  if (args.model === 'mail.message' && args.method === 'search_read') {
-    result = keepCrmMessages(result);
+  if (noteFilter !== undefined) {
+    result = noteFilter(result);
   }
   // A message is no entity of the knowledge graph: its chatter stays out.
   const refs = args.model === 'mail.message' ? [] : extractOdooEntityRefs(args.model, args.method, result);
@@ -411,19 +405,24 @@ function isRecordId(value: unknown): boolean {
 }
 
 /**
- * `mail.message` in the CRM scope (E2E finding B3): the log notes and
- * messages of opportunities, nothing else.
+ * `mail.message` in the CRM scope (E2E finding B3, ADR 0429): the internal
+ * log notes of opportunities, nothing else. This checks what was asked for;
+ * `crm/crmNotes.ts` then pins every domain to notes (`message_type =
+ * 'comment'`, `subtype_id = mail.mt_note` resolved by xmlid) and filters the
+ * rows.
  *
  * - methods {@link MAIL_MESSAGE_ALLOWED_METHODS} only;
  * - every request but `fields_get` has a domain (keyword or positional), and
  *   every domain it has is a plain conjunction (leaves, `'&'`; no `'|'`, no
  *   `'!'`) that pins `model = 'crm.lead'` and names the record(s) with
  *   `res_id = <id>` or `res_id in [<ids>]`; any other leaf on `model` or
- *   `res_id` is refused, so the pin cannot be widened;
+ *   `res_id` is refused, so the pin cannot be widened; a leaf on
+ *   `message_type` may only repeat `= 'comment'`, a leaf on `subtype_id` is
+ *   refused (the plugin sets it);
  * - domain, `fields` and `order` name only {@link MAIL_MESSAGE_ALLOWED_FIELDS},
  *   without dotted paths (no `author_id.email`);
  * - `search_read` names its `fields`; the result keeps only those fields and
- *   only rows whose `model` is `crm.lead` ({@link keepCrmMessages}).
+ *   only notes of a `crm.lead` (`crm/crmNotes.ts`).
  */
 function checkMailMessageRequest(args: OdooExecuteArgs): OdooCoreError | undefined {
   if (!MAIL_MESSAGE_ALLOWED_METHODS.has(args.method)) {
@@ -453,6 +452,10 @@ function checkMailMessageRequest(args: OdooExecuteArgs): OdooCoreError | undefin
         const some = operator === 'in' && Array.isArray(value) && value.length > 0 && value.every(isRecordId);
         if (!one && !some) return refuseDomain(PIN_REASON);
         pinnedRecord = true;
+      } else if (field === 'message_type') {
+        if (operator !== '=' || value !== NOTE_MESSAGE_TYPE) return refuseDomain(NOTES_ONLY_REASON);
+      } else if (field === 'subtype_id') {
+        return refuseDomain(NOTES_ONLY_REASON);
       }
     }
     if (!pinnedModel || !pinnedRecord) return refuseDomain(PIN_REASON);
@@ -472,6 +475,9 @@ function checkMailMessageRequest(args: OdooExecuteArgs): OdooCoreError | undefin
 }
 
 const PIN_REASON = `the domain must contain ['model', '=', '${MAIL_MESSAGE_MODEL}'] and ['res_id', '=', <id>] or ['res_id', 'in', [<ids>]]`;
+
+const NOTES_ONLY_REASON =
+  'only internal log notes are readable; the plugin adds message_type = comment and the note subtype itself, so do not filter on message_type or subtype_id';
 
 
 /** Fields of CRM-scope models that point to `res.users`. */
@@ -528,21 +534,4 @@ function keepFields(value: unknown, allowed: ReadonlySet<string>): unknown {
     return out;
   }
   return value;
-}
-
-/**
- * A `mail.message` `search_read` result: only the allowed fields, and only
- * rows that are not shown to belong to another model (a row whose `model` was
- * read and is not `crm.lead` is dropped). The domain pin already guarantees
- * this; the filter is the second line.
- */
-function keepCrmMessages(value: unknown): unknown {
-  if (!Array.isArray(value)) return keepFields(value, MAIL_MESSAGE_ALLOWED_FIELDS);
-  return value
-    .filter((row) => {
-      if (typeof row !== 'object' || row === null) return false;
-      const model = (row as Record<string, unknown>)['model'];
-      return model === undefined || model === MAIL_MESSAGE_MODEL;
-    })
-    .map((row) => keepFields(row, MAIL_MESSAGE_ALLOWED_FIELDS));
 }

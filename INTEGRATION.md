@@ -72,7 +72,7 @@ interface OdooCrmTool extends LocalSubAgentTool {
 
 | Tool | Offered | Does |
 |---|---|---|
-| `odoo_execute` | always (with the CRM connection) | read-only `execute_kw` in the `crm` scope: `crm.lead`, `crm.stage`, `crm.team`, `crm.tag`, `crm.lost.reason`, `mail.activity.type`, `res.partner`, `res.users` (name only: `fields` from `id`, `name`, `display_name` required; other fields, `read_group`, other fields in domain/order (keyword or positional) refused and stripped; a CRM domain may not reach past a user's name through `user_id`, `user_ids`, `create_uid`, `write_uid`, `activity_user_id`). `mail.message` is the chatter of opportunities only: `search`, `search_read`, `search_count`, `fields_get`; every domain (keyword or positional) a plain conjunction (leaves and `'&'`, no `'|'`/`'!'`) with `['model', '=', 'crm.lead']` and `['res_id', '=', <id>]` or `['res_id', 'in', [<ids>]]` (`domain_not_allowed` otherwise); `fields` required, domain, `fields` and `order` limited to `id`, `date`, `body`, `subtype_id`, `message_type`, `author_id`, `model`, `res_id` without dotted paths; no `read` (ids name messages of any model); rows of another model and other keys are dropped; no entity refs. PII annotations for `partner_id`, `user_id`, `contact_name`, `email_from`, `email`, `phone`, `mobile`, `author_id` (not `body`, see "Note texts" below) |
+| `odoo_execute` | always (with the CRM connection) | read-only `execute_kw` in the `crm` scope: `crm.lead`, `crm.stage`, `crm.team`, `crm.tag`, `crm.lost.reason`, `mail.activity.type`, `res.partner`, `res.users` (name only: `fields` from `id`, `name`, `display_name` required; other fields, `read_group`, other fields in domain/order (keyword or positional) refused and stripped; a CRM domain may not reach past a user's name through `user_id`, `user_ids`, `create_uid`, `write_uid`, `activity_user_id`). `mail.message` gives **internal log notes** of opportunities only, no messages, no filed e-mails, no notifications: `search`, `search_read`, `search_count`, `fields_get`; every domain (keyword or positional) a plain conjunction (leaves and `'&'`, no `'|'`/`'!'`) with `['model', '=', 'crm.lead']` and `['res_id', '=', <id>]` or `['res_id', 'in', [<ids>]]` (`domain_not_allowed` otherwise); the plugin appends `['message_type', '=', 'comment']` and `['subtype_id', '=', <mail.mt_note>]` (resolved by xmlid with `ir.model.data.check_object_reference('mail', 'mt_note')`, which the sales user may call, never a fixed id; unresolvable ⇒ nothing is read) to every domain sent to Odoo, so `search_count` counts notes and text and author of other messages never leave Odoo; a leaf on `message_type` other than `= 'comment'` and any leaf on `subtype_id` are refused; `search_read` also reads `model`, `message_type`, `subtype_id` and drops every row that is not a note of a `crm.lead` (second line), returning only the fields asked for; `fields` required, domain, `fields` and `order` limited to `id`, `date`, `body`, `subtype_id`, `message_type`, `author_id`, `model`, `res_id` without dotted paths; no `read` (ids name messages of any model); rows of another model and other keys are dropped; no entity refs. PII annotations for `partner_id`, `user_id`, `contact_name`, `email_from`, `email`, `phone`, `mobile`, `author_id` (not `body`, see "Note texts" below) |
 | `odoo_crm_propose_opportunity` | `odoo_crm_writes_enabled` on **and** the guard passes at activation | validates `name`, `partner_id`, `expected_revenue`, `date_deadline`, `description` (nothing else), reads the partner and up to five open duplicates, stores a draft, returns the preview. Writes nothing |
 | `odoo_crm_propose_note` | as above | validates `lead_id`, `text`, reads the lead, stores a draft with the exact body (text + "— erfasst für …" line), returns the preview. Writes nothing |
 | `odoo_crm_confirm` | as above | no arguments. Executes the open draft of the same key, not in the turn that proposed it, after the live guard check; answers with what was written (id, link, fields) |
@@ -167,8 +167,9 @@ operator's `non_personal_fields` (ADR 0091) on `crm.lead`: `stage_id`,
 
 #### Note texts (`mail.message.body`, ADR 0429)
 
-The CRM agent may read and summarise the notes of an opportunity (decision
-Marcel, 2026-12-08; ADR 0429). The plugin therefore does **not** declare
+The CRM agent may read and summarise the internal log notes of an
+opportunity (decision Marcel, 2026-12-08; ADR 0429). Messages to followers and
+e-mails filed in the chatter are not readable (see the scope above). The plugin therefore does **not** declare
 `body` as PII: a declared field is masked whatever the operator lists. The
 author (`author_id`) stays declared. Without an operator entry the privacy
 shield still masks the note text as free text; to let it through, add this
@@ -193,7 +194,7 @@ that result; a manual entry is not removed by the automatic classification
 
 | Residual risk | Bound |
 |---|---|
-| Personal data in note texts (names, what a contact said, circumstances) goes to the model | only notes of `crm.lead` records the CRM user may read, pinned by id; only after the operator's entry; identity data (e-mail, phone, IBAN, address, ID numbers) keeps the column masked; the agent's instructions name contact data from notes only when the question needs it; Odoo stays the record, memory holds references only |
+| Personal data in internal log notes (names, what a contact said, circumstances) goes to the model | internal log notes only (`mail.mt_note`, `comment`), never messages or e-mails; only of `crm.lead` records the CRM user may read, pinned by id; only after the operator's entry; identity data (e-mail, phone, IBAN, address, ID numbers) keeps the column masked; the agent's instructions name contact data from notes only when the question needs it; Odoo stays the record, memory holds references only |
 
 ## Consumption Pattern
 
