@@ -118,6 +118,22 @@ describe('odoo_query refusals', () => {
     }
     assert.equal(called, false);
   });
+
+  it('answers an unavailable accounting filter as such, not as no records', async () => {
+    let called = false;
+    const handler = createOdooQueryHandler({
+      ...deps(
+        stubClient(() => {
+          called = true;
+          return [];
+        }),
+      ),
+      accountingFilter: { pinsFor: async () => { throw new Error('timeout'); } },
+    });
+    const out = await handler({ model: 'account.move', fields: ['name'] });
+    assert.match(out, /accounting_filter_unavailable — account\.move/);
+    assert.equal(called, false);
+  });
 });
 
 describe('odoo_describe handler', () => {
