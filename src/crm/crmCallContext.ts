@@ -68,19 +68,19 @@ const NEUTRAL_RECORDED_FOR_OTHER = 'eine Person über idaria';
 /**
  * The "recorded for" text of a call: the channel's display name of the
  * caller (control characters and runs of white space folded to one space,
- * cut at {@link MAX_RECORDED_FOR}), else the neutral phrase of the channel.
+ * cut at {@link MAX_RECORDED_FOR} code points, so no surrogate pair is split),
+ * else the neutral phrase of the channel.
  */
 export function recordedForOf(context: NativeToolCallContext | undefined): string {
   const raw = context?.callerUserRef?.displayName;
-  const name =
+  const folded =
     typeof raw === 'string'
       ? raw
           .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
           .replace(/\s+/g, ' ')
           .trim()
-          .slice(0, MAX_RECORDED_FOR)
-          .trim()
       : '';
+  const name = Array.from(folded).slice(0, MAX_RECORDED_FOR).join('').trim();
   if (name !== '') return name;
   const channelType = nonEmpty(context?.channelType)?.trim().toLowerCase() ?? '';
   return NEUTRAL_RECORDED_FOR[channelType] ?? NEUTRAL_RECORDED_FOR_OTHER;

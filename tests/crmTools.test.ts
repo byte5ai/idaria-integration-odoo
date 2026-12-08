@@ -563,6 +563,17 @@ describe('"erfasst für" names a person, never a user id (E2E B2)', () => {
     assert.equal(long.length, 120);
   });
 
+  it('cuts a name by code points, never through a surrogate pair', () => {
+    const named = (displayName: string): string =>
+      recordedFor({ ...base, channelType: 'teams', callerUserRef: { kind: 'teams', id: '29:x', displayName } });
+    // The emoji is code point 120 and sits on UTF-16 units 120 and 121.
+    const atBoundary = named(`${'A'.repeat(119)}😀B`);
+    assert.equal(atBoundary, `${'A'.repeat(119)}😀`);
+    const emojiOnly = named('😀'.repeat(300));
+    assert.equal(emojiOnly, '😀'.repeat(120));
+    for (const text of [atBoundary, emojiOnly]) assert.doesNotMatch(text, /\p{Cs}/u);
+  });
+
   const neutral: Array<[string, NativeToolCallContext, string]> = [
     ['web chat', { ...base, channelType: 'http' }, 'eine Person im Web-Chat von idaria'],
     ['Teams without a name', { ...base, channelType: 'teams', callerUserRef: { kind: 'teams', id: '29:x' } }, 'eine Person in Microsoft Teams'],
