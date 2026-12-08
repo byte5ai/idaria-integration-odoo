@@ -82,7 +82,7 @@ export async function verifyOdooConnection(
 export function createAuthStatusReporter(
   status: StatusAccessor | undefined,
   /** What the plugin shows while the connection is fine (a setup notice). */
-  resting?: PluginActionStatus,
+  resting?: () => PluginActionStatus | undefined,
 ): OdooAuthObserver {
   let raisedError = false;
   return {
@@ -93,7 +93,7 @@ export function createAuthStatusReporter(
     },
     onAuthAccepted(): void {
       if (!status || !raisedError) return;
-      status.report(resting ?? { state: 'ok' });
+      status.report(resting?.() ?? { state: 'ok' });
       raisedError = false;
     },
   };

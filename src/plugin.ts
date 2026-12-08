@@ -1,4 +1,4 @@
-import type { PluginConnectionVerdict, PluginContext } from '@idaria/plugin-api';
+import type { PluginActionStatus, PluginConnectionVerdict, PluginContext } from '@idaria/plugin-api';
 
 import {
   createAuthStatusReporter,
@@ -173,7 +173,20 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
     accounts: ctx.config.get<unknown>(PAYROLL_SETUP_KEYS.accounts),
     journals: ctx.config.get<unknown>(PAYROLL_SETUP_KEYS.journals),
   });
-  const payrollNotice = payrollSetupNotice(payrollSettings);
+  // The notice follows the last lookup: configured codes that match nothing
+  // in Odoo raise it as well (`onUnmatched`).
+  let payrollNotice = payrollSetupNotice(payrollSettings);
+  const showPayrollNotice = (next: PluginActionStatus | undefined): void => {
+    if (JSON.stringify(next) === JSON.stringify(payrollNotice)) return;
+    const had = payrollNotice !== undefined;
+    payrollNotice = next;
+    if (next) {
+      warn(`[odoo] ${next.detail ?? ''}`);
+      ctx.status?.report(next);
+    } else if (had) {
+      ctx.status?.report({ state: 'ok' });
+    }
+  };
   if (payrollNotice) {
     warn(`[odoo] ${payrollNotice.detail ?? ''}`);
     ctx.status?.report(payrollNotice);
@@ -181,10 +194,15 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   const client = new OdooClient({
     ...settings,
     fetchImpl: odooFetchFromContext(ctx),
-    authObserver: createAuthStatusReporter(ctx.status, payrollNotice),
+    authObserver: createAuthStatusReporter(ctx.status, () => payrollNotice),
   });
   const cache = new OdooResponseCache();
-  const accountingFilter = new AccountingExclusions({ client, settings: payrollSettings });
+  const accountingFilter = new AccountingExclusions({
+    client,
+    settings: payrollSettings,
+    log: warn,
+    onUnmatched: (unmatched) => showPayrollNotice(payrollSetupNotice(payrollSettings, unmatched)),
+  });
 
   // Phase 5B M3+M4: publish scope-locked `odoo_execute` LocalSubAgentTools
   // for the accounting + HR sub-agent plugins. The factory bakes in the
@@ -523,7 +541,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
         odooFetchFromContext(ctx),
         Math.ceil(60_000 / ENTITY_SYNC_REQUESTS_PER_MINUTE),
       ),
-      authObserver: createAuthStatusReporter(ctx.status, payrollNotice),
+      authObserver: createAuthStatusReporter(ctx.status, () => payrollNotice),
     });
     const sync = new OdooEntitySync({
       odoo: syncClient,

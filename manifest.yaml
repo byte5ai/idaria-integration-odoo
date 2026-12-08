@@ -186,12 +186,12 @@ setup:
     - key: "odoo_payroll_accounts"
       type: "string"
       label: "Lohnkonten"
-      help: "Kontonummern der Lohn- und Gehaltskonten, durch Komma getrennt: einzelne Codes (4120), Präfixe (41*) oder Bereiche gleicher Länge (4100-4199, 1740-1749). Lohnkonten, Lohnjournale und private Mitarbeiterkontakte gehören nicht zum Buchhaltungsumfang; Buchungen darauf lesen die Buchhaltungs-Tools nicht, HR liest sie über Odoo-HR. Leer = Lohnkonten werden am Namen erkannt (z. B. Löhne, Gehälter, soziale Abgaben), mit Hinweis auf der Plugin-Seite."
+      help: "Kontonummern der Lohn- und Gehaltskonten, durch Komma getrennt: einzelne Codes (4120), Präfixe (41*) oder Bereiche gleicher Länge (4100-4199, 1740-1749). Lohnkonten, Lohnjournale und private Mitarbeiterkontakte gehören nicht zum Buchhaltungsumfang; Buchungen darauf lesen die Buchhaltungs-Tools nicht, HR liest sie über Odoo-HR. Lohnkonten werden zusätzlich immer am Namen erkannt (z. B. Löhne, Gehälter, soziale Abgaben). Leer oder ohne Treffer = Hinweis auf der Plugin-Seite."
       required: false
     - key: "odoo_payroll_journals"
       type: "string"
       label: "Lohnjournale"
-      help: "Kürzel der Lohnjournale in Odoo, durch Komma getrennt (z. B. LOHN). Leer = Lohnjournale werden am Namen erkannt (Lohn, Gehalt, Payroll), mit Hinweis auf der Plugin-Seite."
+      help: "Kürzel der Lohnjournale in Odoo, durch Komma getrennt (z. B. LOHN). Lohnjournale werden zusätzlich immer am Namen erkannt (Lohn, Gehalt, Payroll). Leer oder ohne Treffer = Hinweis auf der Plugin-Seite."
       required: false
 
     # ------------------------------------------------------------------

@@ -289,6 +289,7 @@ export async function executeOdoo(
     const refusal = checkMailMessageRequest(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
+  let filteredGroups = false;
   if (args.scope === 'accounting' && args.method !== 'fields_get') {
     const refusal = await refusedAccountingPath(args, deps);
     if (refusal !== undefined) return { ok: false, error: refusal };
@@ -296,6 +297,7 @@ export async function executeOdoo(
       const filtered = await withAccountingFilter(args, deps);
       if ('error' in filtered) return { ok: false, error: filtered.error };
       args = filtered.request;
+      filteredGroups = args.method === 'read_group';
     }
   }
   // Internal log notes only: the plugin adds the note pin and filters rows.
@@ -308,6 +310,8 @@ export async function executeOdoo(
   }
 
   let result = await executeCached(args, deps);
+  // A group's `__domain` repeats the filter's conditions, ids included.
+  if (filteredGroups) result = withoutGroupDomains(result);
   if (args.scope === 'hr') {
     result = stripRedLineFields(args.model, result);
   }
@@ -755,6 +759,8 @@ async function withAccountingFilter(
   try {
     pins = await deps.accountingFilter.pinsFor(args.model);
   } catch {
+    // The filter logs the cause on the server (`accountingExclusions.ts`);
+    // the answer stays neutral.
     return unavailable;
   }
   if (pins === undefined || pins.length === 0) return { request: args };
@@ -793,6 +799,16 @@ async function withAccountingFilter(
   }
   if (!placed) positionalArgs = [terms];
   return { request: { ...args, kwargs, positionalArgs } };
+}
+
+/** `read_group` rows without their `__domain`. */
+function withoutGroupDomains(result: unknown): unknown {
+  if (!Array.isArray(result)) return result;
+  return result.map((row) => {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) return row;
+    const { __domain: _dropped, ...rest } = row as Record<string, unknown>;
+    return rest;
+  });
 }
 
 /**
