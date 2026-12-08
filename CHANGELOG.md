@@ -21,10 +21,11 @@ Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 04
 
 ### Privacy: complete PII declarations (security review of agent-odoo-accounting#14)
 
-- **`query_graph` declares `piiFields`.** Records of a person model (`res.partner`, `hr.employee`) now come back under `people` instead of `entities` (`{ model, count, people }`), so their `displayName` is declared PERSON without masking journal, account or department names; also `extras.email` / `workEmail` (EMAIL), `workPhone` (PHONE), `vat` (ORG label), and a department's `extras.managerName` (PERSON). The tool description names both answer shapes. This deliberately departs from the kernel copy (byte5ai/idaria#2545 removes that one).
+- **`query_graph` declares `piiFields`.** Records of a person model (`res.partner`, `hr.employee`) now come back under `people` instead of `entities` (`{ model, count, people }`), so their `displayName` is declared PERSON without masking journal, account or department names. A node's synced fields are columns of the row now instead of a nested `extras` object (the privacy shield applies declarations to the columns of the one record array only): `email` / `workEmail` (EMAIL), `workPhone` (PHONE), `vat` (ORG label), a department's `managerName` (PERSON). The tool description names both answer shapes. This deliberately departs from the kernel copy (byte5ai/idaria#2545 removes that one).
 - **Accounting declarations completed:** `commercial_partner_id`, `employee_id` (analytic lines), `partner_bank_id` (IBAN), `invoice_partner_display_name`, and the res.partner contact fields `email`, `phone`, `mobile`, `street`, `street2`.
 - **HR declarations completed:** `parent_id`, `coach_id`, `leave_manager_id`, `first_approver_id`, `second_approver_id`, `hr_responsible_id`; hr.applicant `partner_id`, `candidate_id`, `partner_name`, `email_from`, `partner_phone`; hr.employee `work_email`, `work_phone`, `mobile_phone`. `parent_id` is also a department's parent department and is masked there as well (readability cost, no privacy cost).
-- CRM declarations gain `commercial_partner_id`, `street`, `street2`.
+- CRM declarations gain `commercial_partner_id`, `street`, `street2`, `partner_name` (ORG), `vat` (ORG).
+- All scopes declare the record authors and activity owners `create_uid`, `write_uid`, `activity_user_id`; HR also `work_contact_id`, accounting also `vat` (ORG).
 - A source comment in `src/odooToolkit.ts` quoted a real employee name from a past incident; it now uses the fictitious name "Matthias Bärwald", as in the core. The git history is unchanged (agreed with the factory).
 
 ### TLS trust per host and a declared request budget (#16)

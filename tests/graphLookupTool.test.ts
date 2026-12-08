@@ -81,7 +81,7 @@ describe('query_graph (graph lookup tool)', () => {
     assert.deepEqual(JSON.parse(out), {
       model: 'hr.department',
       count: 1,
-      entities: [{ id: 3, displayName: 'Eng', extras: { manager: 'Anna' } }],
+      entities: [{ id: 3, displayName: 'Eng', manager: 'Anna' }],
     });
   });
 
@@ -91,21 +91,30 @@ describe('query_graph (graph lookup tool)', () => {
     ]);
     const tool = lookupTool('accounting', graph);
     const out = JSON.parse(await tool.handle({ model: 'res.partner' })) as Record<string, unknown>;
-    assert.deepEqual(out['people'], [{ id: 7, displayName: 'ACME GmbH', extras: { email: 'info@acme.example', vat: 'DE123' } }]);
+    // Synced fields are columns of the row, not a nested `extras` object (F3).
+    assert.deepEqual(out['people'], [{ id: 7, displayName: 'ACME GmbH', email: 'info@acme.example', vat: 'DE123' }]);
     assert.equal(out['entities'], undefined);
     const declared = (tool.piiFields ?? []).map((f) => `${f.path}:${f.type ?? 'PERSON'}`);
     for (const expected of [
       'people[].displayName:PERSON',
-      'people[].extras.email:EMAIL',
-      'people[].extras.workEmail:EMAIL',
-      'people[].extras.workPhone:PHONE',
-      'people[].extras.vat:ORG',
-      'entities[].extras.managerName:PERSON',
+      'people[].email:EMAIL',
+      'people[].workEmail:EMAIL',
+      'people[].workPhone:PHONE',
+      'people[].vat:ORG',
+      'entities[].managerName:PERSON',
     ]) {
       assert.ok(declared.includes(expected), expected);
     }
     // Journal / account / department names are not declared as persons.
     assert.ok(!declared.includes('entities[].displayName:PERSON'));
+    // Every declaration names one column of the record array (privacy-guard v4).
+    for (const field of tool.piiFields ?? []) assert.match(field.path, /^(people|entities)\[\]\.[A-Za-z]+$/);
+  });
+
+  it('a synced field cannot overwrite id or displayName', async () => {
+    const { graph } = fakeGraph([{ system: 'odoo', model: 'hr.employee', id: 9, displayName: 'Max', jobTitle: 'Dev' }]);
+    const out = JSON.parse(await lookupTool('hr', graph).handle({ model: 'hr.employee' })) as { people: unknown[] };
+    assert.deepEqual(out.people, [{ id: 9, displayName: 'Max', jobTitle: 'Dev' }]);
   });
 
   it('passes an explicit limit and omits nameContains when not given', async () => {

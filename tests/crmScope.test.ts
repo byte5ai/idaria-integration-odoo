@@ -193,6 +193,10 @@ describe('CRM scope — tools and schema', () => {
       '[].email:EMAIL',
       '[].phone:PHONE',
       '[].mobile:PHONE',
+      '[].partner_name:ORG',
+      '[].vat:ORG',
+      '[].create_uid[1]:PERSON',
+      '[].activity_user_id[1]:PERSON',
     ]) {
       assert.ok(paths.includes(expected), expected);
     }
@@ -246,6 +250,10 @@ describe('odoo_execute PII declarations (privacy P3, P5)', () => {
       '[].phone:PHONE',
       '[].mobile:PHONE',
       '[].street:ADDRESS',
+      '[].vat:ORG',
+      '[].create_uid[1]:PERSON',
+      '[].write_uid[1]:PERSON',
+      '[].activity_user_id[1]:PERSON',
     ]) {
       assert.ok(paths.includes(expected), expected);
     }
@@ -264,6 +272,8 @@ describe('odoo_execute PII declarations (privacy P3, P5)', () => {
       '[].email_from:EMAIL',
       '[].partner_phone:PHONE',
       '[].work_email:EMAIL',
+      '[].work_contact_id[1]:PERSON',
+      '[].create_uid[1]:PERSON',
     ]) {
       assert.ok(paths.includes(expected), expected);
     }

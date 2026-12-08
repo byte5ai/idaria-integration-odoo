@@ -55,6 +55,13 @@ function odooM2oPii(field: string): ToolPIIField {
   };
 }
 
+/** Record authors and activity owners: `res.users` on every model (F7). */
+const AUDIT_USER_PII: readonly ToolPIIField[] = [
+  odooM2oPii('create_uid'),
+  odooM2oPii('write_uid'),
+  odooM2oPii('activity_user_id'),
+];
+
 /**
  * A scalar contact field (`email_from`, `phone` …). The value itself is the
  * dedup key: the same address in two rows is one token, two addresses on one
@@ -89,6 +96,8 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooScalarPii('work_email', 'EMAIL'),
     odooScalarPii('work_phone', 'PHONE'),
     odooScalarPii('mobile_phone', 'PHONE'),
+    odooM2oPii('work_contact_id'),
+    ...AUDIT_USER_PII,
   ],
   accounting: [
     odooM2oPii('partner_id'),
@@ -105,6 +114,8 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooScalarPii('mobile', 'PHONE'),
     odooScalarPii('street', 'ADDRESS'),
     odooScalarPii('street2', 'ADDRESS'),
+    odooScalarPii('vat', 'ORG'),
+    ...AUDIT_USER_PII,
   ],
   // integration-odoo 0.9.0 — `crm.lead` is a person model in the kernel's
   // catalogue (ADR 0091). E-mail and phone are always personal; stage,
@@ -120,6 +131,9 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooScalarPii('email', 'EMAIL'),
     odooScalarPii('phone', 'PHONE'),
     odooScalarPii('mobile', 'PHONE'),
+    odooScalarPii('partner_name', 'ORG'),
+    odooScalarPii('vat', 'ORG'),
+    ...AUDIT_USER_PII,
   ],
 };
 
