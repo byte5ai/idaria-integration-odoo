@@ -85,6 +85,29 @@ describe('query_graph (graph lookup tool)', () => {
     });
   });
 
+  it('answers person models under `people` and declares their PII (privacy P1)', async () => {
+    const { graph } = fakeGraph([
+      { system: 'odoo', model: 'res.partner', id: 7, displayName: 'ACME GmbH', email: 'info@acme.example', vat: 'DE123' },
+    ]);
+    const tool = lookupTool('accounting', graph);
+    const out = JSON.parse(await tool.handle({ model: 'res.partner' })) as Record<string, unknown>;
+    assert.deepEqual(out['people'], [{ id: 7, displayName: 'ACME GmbH', extras: { email: 'info@acme.example', vat: 'DE123' } }]);
+    assert.equal(out['entities'], undefined);
+    const declared = (tool.piiFields ?? []).map((f) => `${f.path}:${f.type ?? 'PERSON'}`);
+    for (const expected of [
+      'people[].displayName:PERSON',
+      'people[].extras.email:EMAIL',
+      'people[].extras.workEmail:EMAIL',
+      'people[].extras.workPhone:PHONE',
+      'people[].extras.vat:ORG',
+      'entities[].extras.managerName:PERSON',
+    ]) {
+      assert.ok(declared.includes(expected), expected);
+    }
+    // Journal / account / department names are not declared as persons.
+    assert.ok(!declared.includes('entities[].displayName:PERSON'));
+  });
+
   it('passes an explicit limit and omits nameContains when not given', async () => {
     const { calls, graph } = fakeGraph();
     await lookupTool('accounting', graph).handle({ model: 'res.partner', limit: 200 });

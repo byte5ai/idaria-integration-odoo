@@ -192,3 +192,45 @@ describe('CRM scope — tools and schema', () => {
     assert.deepEqual(mainCalls.map((c) => c.model), ['res.partner']);
   });
 });
+
+describe('odoo_execute PII declarations (privacy P3, P5)', () => {
+  const declared = (scope: 'accounting' | 'hr') =>
+    (createOdooExecuteTool(scope, { client: stubClient(() => []), entityRefBus: newBus() }).piiFields ?? []).map(
+      (f) => `${f.path}:${f.type ?? 'PERSON'}`,
+    );
+
+  it('accounting covers bank account, commercial partner, analytic employee and partner contact data', () => {
+    const paths = declared('accounting');
+    for (const expected of [
+      '[].partner_id[1]:PERSON',
+      '[].commercial_partner_id[1]:PERSON',
+      '[].employee_id[1]:PERSON',
+      '[].partner_bank_id[1]:IBAN',
+      '[].invoice_partner_display_name:PERSON',
+      '[].email:EMAIL',
+      '[].phone:PHONE',
+      '[].mobile:PHONE',
+      '[].street:ADDRESS',
+    ]) {
+      assert.ok(paths.includes(expected), expected);
+    }
+  });
+
+  it('hr covers managers, coaches, approvers and applicant contact data', () => {
+    const paths = declared('hr');
+    for (const expected of [
+      '[].parent_id[1]:PERSON',
+      '[].coach_id[1]:PERSON',
+      '[].leave_manager_id[1]:PERSON',
+      '[].first_approver_id[1]:PERSON',
+      '[].second_approver_id[1]:PERSON',
+      '[].hr_responsible_id[1]:PERSON',
+      '[].partner_name:PERSON',
+      '[].email_from:EMAIL',
+      '[].partner_phone:PHONE',
+      '[].work_email:EMAIL',
+    ]) {
+      assert.ok(paths.includes(expected), expected);
+    }
+  });
+});
