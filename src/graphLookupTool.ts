@@ -10,16 +10,21 @@
  * kernel export goes away later (byte5ai/idaria#2545); until then the two
  * copies must not drift.
  *
- * Differences to the core file are types only: the graph and the tool are
- * typed with the narrow local shapes from `kernel-types.ts` instead of the
- * plugin-api types, like every other kernel surface in this plugin. At runtime
- * `zod` resolves to the host's copy (peer dependency), the same zod the
- * verifier package used.
+ * Differences to the core file: the graph and the tool are typed with the
+ * narrow local shapes from `kernel-types.ts`, and (integration-odoo 0.9.0,
+ * privacy P1/F3) the tool declares `piiFields`. For that, the records of a
+ * person model (`res.partner`, `hr.employee`) come back under `people`
+ * instead of `entities`, so their names can be declared as PERSON without
+ * masking journal, account or department names, and a node's extra fields are
+ * columns of the row (`email`, `workPhone` …) instead of a nested `extras`
+ * object: the privacy shield applies a declaration to the columns of the one
+ * record array only. At runtime `zod` resolves to the host's copy (peer
+ * dependency).
  */
 
 import { z } from 'zod';
 
-import type { KnowledgeGraphLookup, LocalSubAgentTool } from './kernel-types.js';
+import type { KnowledgeGraphLookup, LocalSubAgentTool, ToolPIIField } from './kernel-types.js';
 import type { OdooScope } from './odooCore.js';
 
 /**
@@ -56,6 +61,26 @@ const GRAPH_LOOKUP_MODELS: Record<OdooScope, ReadonlySet<string>> = {
   crm: new Set<string>(),
 };
 
+/** Models whose graph nodes are persons or partners (`people` in the answer). */
+const PERSON_MODELS: ReadonlySet<string> = new Set(['res.partner', 'hr.employee']);
+
+/**
+ * Privacy-shield declarations of the answer, one column each. `people[]`
+ * holds res.partner / hr.employee nodes (entity-sync fields `email`, `vat` /
+ * `workEmail`, `workPhone`); `entities[]` holds the rest, where only a
+ * department's `managerName` is a person. The value is its own dedup key for
+ * scalars; a VAT id is masked with the ORG label (a sole trader's VAT id
+ * identifies a person).
+ */
+const GRAPH_LOOKUP_PII_FIELDS: readonly ToolPIIField[] = [
+  { path: 'people[].displayName', idPath: 'people[].id', type: 'PERSON' },
+  { path: 'people[].email', idPath: 'people[].email', type: 'EMAIL' },
+  { path: 'people[].workEmail', idPath: 'people[].workEmail', type: 'EMAIL' },
+  { path: 'people[].workPhone', idPath: 'people[].workPhone', type: 'PHONE' },
+  { path: 'people[].vat', idPath: 'people[].vat', type: 'ORG' },
+  { path: 'entities[].managerName', idPath: 'entities[].managerName', type: 'PERSON' },
+];
+
 const GraphLookupInputSchema = z.object({
   model: z.string().min(1).max(120),
   name_contains: z.string().min(1).max(200).optional(),
@@ -68,6 +93,7 @@ export function createGraphLookupTool(
 ): LocalSubAgentTool {
   const allowed = [...GRAPH_LOOKUP_MODELS[scope]].sort();
   return {
+    piiFields: GRAPH_LOOKUP_PII_FIELDS,
     spec: {
       name: 'query_graph',
       description: [
@@ -76,6 +102,7 @@ export function createGraphLookupTool(
         'Use this BEFORE `odoo_execute` whenever the question is about stable master data — names of journals, departments, partners, accounts — because the graph answers in <10 ms instead of an Odoo round-trip.',
         'Data is synced from Odoo every 6h. Transactional state (open invoices, payments, leaves, contract amounts) is NOT in the graph and MUST come from `odoo_execute`.',
         'Input: `model` (required) + optional `name_contains` for case-insensitive substring on displayName/id + optional `limit` (default 25, max 200).',
+        'Answer: `{ model, count, people }` for res.partner / hr.employee, `{ model, count, entities }` for every other model; each row has `id`, `displayName` and the node\'s synced fields as further columns (e.g. `email`, `jobTitle`, `managerName`).',
         scope === 'hr'
           ? 'HR entities in the graph are already red-line-scrubbed (no wage, no private contact, no bank).'
           : '',
@@ -115,14 +142,15 @@ export function createGraphLookupTool(
           ...(name_contains ? { nameContains: name_contains } : {}),
           limit,
         });
+        const rows = entities.map((e) => ({
+          ...collectExtras(e.props),
+          id: e.props['id'],
+          displayName: e.props['displayName'],
+        }));
         return JSON.stringify({
           model,
           count: entities.length,
-          entities: entities.map((e) => ({
-            id: e.props['id'],
-            displayName: e.props['displayName'],
-            extras: collectExtras(e.props),
-          })),
+          ...(PERSON_MODELS.has(model) ? { people: rows } : { entities: rows }),
         });
       } catch (err) {
         return `Error: graph lookup failed — ${err instanceof Error ? err.message : String(err)}`;

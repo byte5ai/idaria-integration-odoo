@@ -33,18 +33,19 @@ const MAX_OUTPUT_CHARS = 60_000;
  * the id (`[0]`), so an employee name is tokenised as a whole unit
  * before it reaches the public LLM and restored — identity-stable,
  * homonym-safe — on the way back. This is what fixes the live
- * HR-Urlaubsranking leak where `employee_id: [116, "Jonathan Rüsche"]`
- * surfaced as `«PERSON_53» Rüsche` (partial-name leak) or invented
+ * HR-Urlaubsranking leak where `employee_id: [116, "Matthias Bärwald"]`
+ * surfaced as `«PERSON_53» Bärwald` (partial-name leak) or invented
  * "Platz N" labels.
  *
- * Only unambiguous person-reference many2one fields are listed — they
- * carry a person regardless of which model in the scope is queried. A
- * record that lacks the field contributes no leaf, so over-listing is
- * safe. Bare string fields like `hr.employee.name` are intentionally
- * NOT annotated: `name` is a person on `hr.employee` but a
- * department / job / leave-type label elsewhere, and a generic tool
- * cannot tell which model produced the row — the NER detectors remain
- * the defense-in-depth net for those.
+ * Person-reference many2one fields and contact scalars of the scope's
+ * models are listed. A record that lacks the field contributes no leaf,
+ * so over-listing is safe for privacy; where a field name is a person on
+ * one model and not on another (`parent_id`: an employee's manager, a
+ * department's parent department) the declaration masks both, which
+ * costs readability, never privacy. Bare `name` fields stay unannotated:
+ * `name` is a person on `hr.employee` but a journal / account / job label
+ * elsewhere, and a generic tool cannot tell which model produced the
+ * row — the NER detectors remain the net for those.
  */
 function odooM2oPii(field: string): ToolPIIField {
   return {
@@ -53,6 +54,13 @@ function odooM2oPii(field: string): ToolPIIField {
     type: 'PERSON',
   };
 }
+
+/** Record authors and activity owners: `res.users` on every model (F7). */
+const AUDIT_USER_PII: readonly ToolPIIField[] = [
+  odooM2oPii('create_uid'),
+  odooM2oPii('write_uid'),
+  odooM2oPii('activity_user_id'),
+];
 
 /**
  * A scalar contact field (`email_from`, `phone` …). The value itself is the
@@ -69,11 +77,47 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooM2oPii('employee_id'),
     odooM2oPii('user_id'),
     odooM2oPii('manager_id'),
+    // integration-odoo 0.9.0 (privacy P5): managers, coaches, approvers.
+    // `parent_id` is a department's parent department on hr.department and
+    // is masked there too (see above).
+    odooM2oPii('parent_id'),
+    odooM2oPii('coach_id'),
+    odooM2oPii('leave_manager_id'),
+    odooM2oPii('first_approver_id'),
+    odooM2oPii('second_approver_id'),
+    odooM2oPii('hr_responsible_id'),
+    // hr.applicant: the applicant and their contact data.
+    odooM2oPii('partner_id'),
+    odooM2oPii('candidate_id'),
+    odooScalarPii('partner_name', 'PERSON'),
+    odooScalarPii('email_from', 'EMAIL'),
+    odooScalarPii('partner_phone', 'PHONE'),
+    // hr.employee work contact data (private_* are red-line fields).
+    odooScalarPii('work_email', 'EMAIL'),
+    odooScalarPii('work_phone', 'PHONE'),
+    odooScalarPii('mobile_phone', 'PHONE'),
+    odooM2oPii('work_contact_id'),
+    ...AUDIT_USER_PII,
   ],
   accounting: [
     odooM2oPii('partner_id'),
     odooM2oPii('user_id'),
     odooM2oPii('invoice_user_id'),
+    // integration-odoo 0.9.0 (privacy P3).
+    odooM2oPii('commercial_partner_id'),
+    odooM2oPii('employee_id'), // account.analytic.line
+    { ...odooM2oPii('partner_bank_id'), type: 'IBAN' },
+    odooScalarPii('invoice_partner_display_name', 'PERSON'),
+    // res.partner contact data.
+    odooScalarPii('email', 'EMAIL'),
+    odooScalarPii('phone', 'PHONE'),
+    odooScalarPii('mobile', 'PHONE'),
+    odooScalarPii('street', 'ADDRESS'),
+    odooScalarPii('street2', 'ADDRESS'),
+    odooScalarPii('zip', 'ADDRESS'),
+    odooScalarPii('city', 'ADDRESS'),
+    odooScalarPii('vat', 'ORG'),
+    ...AUDIT_USER_PII,
   ],
   // integration-odoo 0.9.0 — `crm.lead` is a person model in the kernel's
   // catalogue (ADR 0091). E-mail and phone are always personal; stage,
@@ -81,11 +125,19 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
   crm: [
     odooM2oPii('partner_id'),
     odooM2oPii('user_id'),
+    odooM2oPii('commercial_partner_id'),
+    odooScalarPii('street', 'ADDRESS'),
+    odooScalarPii('street2', 'ADDRESS'),
+    odooScalarPii('zip', 'ADDRESS'),
+    odooScalarPii('city', 'ADDRESS'),
     odooScalarPii('contact_name', 'PERSON'),
     odooScalarPii('email_from', 'EMAIL'),
     odooScalarPii('email', 'EMAIL'),
     odooScalarPii('phone', 'PHONE'),
     odooScalarPii('mobile', 'PHONE'),
+    odooScalarPii('partner_name', 'ORG'),
+    odooScalarPii('vat', 'ORG'),
+    ...AUDIT_USER_PII,
   ],
 };
 
