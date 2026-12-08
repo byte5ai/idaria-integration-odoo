@@ -25,6 +25,8 @@ Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 04
 - **Accounting declarations completed:** `commercial_partner_id`, `employee_id` (analytic lines), `partner_bank_id` (IBAN), `invoice_partner_display_name`, and the res.partner contact fields `email`, `phone`, `mobile`, `street`, `street2`.
 - **HR declarations completed:** `parent_id`, `coach_id`, `leave_manager_id`, `first_approver_id`, `second_approver_id`, `hr_responsible_id`; hr.applicant `partner_id`, `candidate_id`, `partner_name`, `email_from`, `partner_phone`; hr.employee `work_email`, `work_phone`, `mobile_phone`. `parent_id` is also a department's parent department and is masked there as well (readability cost, no privacy cost).
 - CRM declarations gain `commercial_partner_id`, `street`, `street2`, `partner_name` (ORG), `vat` (ORG).
+- accounting and CRM also declare `zip` and `city` (ADDRESS).
+- **HR red line gains `pin` and `barcode`** (attendance PIN, badge barcode): refused in a request and stripped from answers, like wages and bank data. Digits only, so no detector caught them before.
 - All scopes declare the record authors and activity owners `create_uid`, `write_uid`, `activity_user_id`; HR also `work_contact_id`, accounting also `vat` (ORG).
 - A source comment in `src/odooToolkit.ts` quoted a real employee name from a past incident; it now uses the fictitious name "Matthias Bärwald", as in the core. The git history is unchanged (agreed with the factory).
 

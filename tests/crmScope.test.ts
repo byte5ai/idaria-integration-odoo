@@ -195,6 +195,8 @@ describe('CRM scope — tools and schema', () => {
       '[].mobile:PHONE',
       '[].partner_name:ORG',
       '[].vat:ORG',
+      '[].zip:ADDRESS',
+      '[].city:ADDRESS',
       '[].create_uid[1]:PERSON',
       '[].activity_user_id[1]:PERSON',
     ]) {
@@ -251,6 +253,8 @@ describe('odoo_execute PII declarations (privacy P3, P5)', () => {
       '[].mobile:PHONE',
       '[].street:ADDRESS',
       '[].vat:ORG',
+      '[].zip:ADDRESS',
+      '[].city:ADDRESS',
       '[].create_uid[1]:PERSON',
       '[].write_uid[1]:PERSON',
       '[].activity_user_id[1]:PERSON',
@@ -277,5 +281,26 @@ describe('odoo_execute PII declarations (privacy P3, P5)', () => {
     ]) {
       assert.ok(paths.includes(expected), expected);
     }
+  });
+});
+
+describe('HR red line: attendance PIN and badge barcode (F11)', () => {
+  it('refuses to read pin or barcode and strips them from answers', async () => {
+    for (const field of ['pin', 'barcode']) {
+      const calls: Call[] = [];
+      const outcome = await executeOdoo(
+        { scope: 'hr', model: 'hr.employee', method: 'search_read', positionalArgs: [[]], kwargs: { fields: ['name', field] } },
+        { client: stubClient(() => [], calls), entityRefBus: newBus() },
+      );
+      assert.equal(outcome.ok, false, field);
+      if (!outcome.ok) assert.equal(outcome.error.kind, 'hr_red_line_field');
+      assert.equal(calls.length, 0);
+    }
+    const outcome = await executeOdoo(
+      { scope: 'hr', model: 'hr.employee', method: 'read', positionalArgs: [[1]], kwargs: {} },
+      { client: stubClient(() => [{ id: 1, name: 'Max', pin: '4711', barcode: '0815' }]), entityRefBus: newBus() },
+    );
+    assert.equal(outcome.ok, true);
+    if (outcome.ok) assert.deepEqual(outcome.result, [{ id: 1, name: 'Max' }]);
   });
 });

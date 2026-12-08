@@ -145,6 +145,10 @@ export const HR_RED_LINE_FIELDS = new Set<string>([
   'private_phone',
   'emergency_contact',
   'emergency_phone',
+  // integration-odoo 0.9.0 (security review F11): the attendance PIN and the
+  // badge barcode are credentials, digits only, so no detector catches them.
+  'pin',
+  'barcode',
 ]);
 
 export const HR_CONTRACT_BLOCKED_ALWAYS = new Set<string>([
