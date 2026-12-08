@@ -85,7 +85,8 @@ export type { CrmWriteGuardCode, WriteTargetVerdict } from './crm/crmWriteGuard.
 // The write client itself is not exported: only a confirmed draft reaches it.
 export { CRM_IDARIA_TAG, CRM_OPPORTUNITY_FIELD_ALLOWLIST, plainTextToHtml } from './crm/crmWriteClient.js';
 
-export { htmlToPlainText, normalizeCrmRecords } from './crm/crmReadResult.js';
+export { normalizeCrmRecords } from './crm/crmReadResult.js';
+export { htmlToPlainText } from './crm/htmlToPlainText.js';
 export type { CrmOpportunityValues, CrmWriteErrorCode } from './crm/crmWriteClient.js';
 export { CRM_SETUP_KEYS } from './crm/crmSettings.js';
 

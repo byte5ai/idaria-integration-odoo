@@ -11,10 +11,13 @@ export const CRM_DRAFT_TTL_MS = 15 * 60 * 1000;
 /** Bound on open drafts; the oldest goes first when it is reached. */
 export const CRM_DRAFT_MAX_OPEN = 500;
 
+/** An open opportunity as the CRM read gives it: many2one fields as names (`crm/crmReadResult.ts`). */
 export interface CrmDuplicate {
   readonly id: number;
   readonly name: string;
+  /** The customer's name, `null` when unset. */
   readonly partner_id: unknown;
+  /** The stage's name, `null` when unset. */
   readonly stage_id: unknown;
   readonly expected_revenue: unknown;
 }
@@ -43,6 +46,7 @@ export interface CrmNoteDraft extends CrmDraftBase {
   readonly kind: 'note';
   readonly leadId: number;
   readonly leadName: string;
+  /** The lead's customer name, `null` when unset. */
   readonly leadPartner: unknown;
   /** The note text as proposed (without the "recorded for" line). */
   readonly text: string;

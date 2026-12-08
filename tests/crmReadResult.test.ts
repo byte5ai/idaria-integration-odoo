@@ -81,6 +81,7 @@ describe('CRM read results — unset values (E2E B7)', () => {
         name: 'Website-Relaunch',
         contact_name: null,
         partner_id: null,
+        partner_id_id: null,
         tag_ids: [],
         date_deadline: null,
         expected_revenue: 0,
@@ -92,6 +93,33 @@ describe('CRM read results — unset values (E2E B7)', () => {
     ]);
     const typesCall = calls.find((c) => c.method === 'fields_get');
     assert.deepEqual(typesCall?.model, 'crm.lead');
+  });
+
+  it('splits a many2one pair into the name in its column and the id in <field>_id (deliver_data)', async () => {
+    const client = stubClient((call) =>
+      call.method === 'fields_get' ? LEAD_FIELDS : [{ id: 48, partner_id: [14, 'Azure Interior'], name: 'X' }],
+    );
+    const outcome = await executeOdoo(
+      { scope: 'crm', model: 'crm.lead', method: 'search_read', positionalArgs: [[]], kwargs: { fields: ['partner_id', 'name'] } },
+      { client, entityRefBus: newBus() },
+    );
+    assert.equal(outcome.ok, true);
+    if (outcome.ok) {
+      assert.deepEqual(outcome.result, [{ id: 48, partner_id: 'Azure Interior', partner_id_id: 14, name: 'X' }]);
+      assert.deepEqual(Object.keys((outcome.result as Array<Record<string, unknown>>)[0] ?? {}), ['id', 'partner_id', 'partner_id_id', 'name']);
+    }
+  });
+
+  it('keeps the pair when the record already has a field named <field>_id', async () => {
+    const types = { ...LEAD_FIELDS, partner_id_id: { type: 'integer' } };
+    const row = { id: 48, partner_id: [14, 'Azure Interior'], partner_id_id: 7 };
+    const client = stubClient((call) => (call.method === 'fields_get' ? types : [row]));
+    const outcome = await executeOdoo(
+      { scope: 'crm', model: 'crm.lead', method: 'read', positionalArgs: [[48]], kwargs: {} },
+      { client, entityRefBus: newBus() },
+    );
+    assert.equal(outcome.ok, true);
+    if (outcome.ok) assert.deepEqual(outcome.result, [row]);
   });
 
   it('normalises read the same way', async () => {
@@ -155,11 +183,11 @@ describe('CRM read results — unset values (E2E B7)', () => {
     const tool = createOdooExecuteTool('crm', { client: leadClient([]), entityRefBus: newBus() });
     const answer = await tool.handle({ model: 'crm.lead', method: 'search_read', positional_args: [[]], kwargs: { fields: ['contact_name', 'partner_id'] } });
     const [row] = JSON.parse(answer) as Array<Record<string, unknown>>;
-    assert.deepEqual(Object.keys(row ?? {}).sort(), Object.keys(LEAD_ROW).sort());
+    assert.deepEqual(Object.keys(row ?? {}).sort(), [...Object.keys(LEAD_ROW), 'partner_id_id'].sort());
     assert.equal(row?.['contact_name'], null);
     assert.ok(!answer.includes('"contact_name":false'));
     const paths = (tool.piiFields ?? []).map((f) => f.path);
-    assert.ok(paths.includes('[].partner_id[1]'));
+    assert.ok(paths.includes('[].partner_id'));
     assert.ok(paths.includes('[].contact_name'));
     assert.ok(!paths.includes('[].body'), 'the note text stays undeclared (non_personal_fields decides)');
   });
@@ -190,7 +218,7 @@ describe('CRM read results — note texts (E2E B7)', () => {
     assert.equal(outcome.ok, true);
     if (outcome.ok) {
       assert.deepEqual(outcome.result, [
-        { id: 129, body: 'Kunde ruft zurück.\nAngebot & Termin „bis Freitag“\n- Budget\n- Start', author_id: null },
+        { id: 129, body: 'Kunde ruft zurück.\nAngebot & Termin „bis Freitag“\n- Budget\n- Start', author_id: null, author_id_id: null },
       ]);
     }
     assert.ok(!calls.some((c) => c.method === 'fields_get'));
@@ -245,10 +273,24 @@ describe('htmlToPlainText', () => {
     });
   }
 
-  it('handles a large broken body quickly', () => {
-    const html = '<p '.repeat(20_000) + '<script>'.repeat(2_000) + 'x';
-    const started = Date.now();
-    htmlToPlainText(html);
-    assert.ok(Date.now() - started < 2_000);
+  it('keeps the indices right after a character whose lower case is longer', () => {
+    assert.equal(htmlToPlainText('İ<SCRIPT>x</SCRIPT>y<p>z'), 'İy\nz');
   });
+
+  // No backtracking over markup: the first, regex-based version took 4 s for
+  // 120 KB of unclosed `<p`.
+  for (const [label, html] of [
+    ['unclosed tags', ' <p'.repeat(400_000)],
+    ['unclosed script', '<script>'.repeat(100_000)],
+    ['script pairs', '<script>x</script>'.repeat(100_000)],
+    ['unclosed comments', '<!--'.repeat(100_000)],
+    ['stray <', 'a < b '.repeat(200_000)],
+    ['open paragraphs', '<p>'.repeat(400_000)],
+  ] as Array<[string, string]>) {
+    it(`stays linear on ${label} (${String(html.length)} chars)`, () => {
+      const started = Date.now();
+      htmlToPlainText(html);
+      assert.ok(Date.now() - started < 1_500, `${String(Date.now() - started)} ms`);
+    });
+  }
 });

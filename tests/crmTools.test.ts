@@ -89,6 +89,8 @@ function harness(opts: { writesEnabled?: boolean; turns?: boolean } = {}): Harne
     getDb: async () => 'idaria_crm_test',
     execute: async ({ model, method, positionalArgs }: { model: string; method: string; positionalArgs: unknown[] }) => {
       h.reads.push({ model, method });
+      // The CRM read splits many2one pairs by these types (crm/crmReadResult.ts, E2E B7).
+      if (method === 'fields_get') return model === 'crm.lead' ? LEAD_FIELD_TYPES : {};
       if (model === 'crm.tag') return h.tagExists ? [42] : [];
       if (model === 'res.partner') return (positionalArgs[0] as number[])[0] === 5 ? [{ id: 5, display_name: 'ACME GmbH' }] : [];
       if (model === 'crm.lead' && method === 'read') {
@@ -166,6 +168,14 @@ describe('odoo.agentToolkit.crm — which tools', () => {
   });
 });
 
+const LEAD_FIELD_TYPES = {
+  id: { type: 'integer' },
+  name: { type: 'char' },
+  partner_id: { type: 'many2one' },
+  stage_id: { type: 'many2one' },
+  expected_revenue: { type: 'monetary' },
+};
+
 describe('propose → confirm (W1 opportunity)', () => {
   it('proposes without writing, then writes exactly the draft in the next turn', async () => {
     const h = harness();
@@ -178,19 +188,23 @@ describe('propose → confirm (W1 opportunity)', () => {
     assert.equal(proposed.ok, true);
     assert.equal(proposed['nothing_written'], true);
     assert.equal(h.rpc.length, 0, 'propose sends nothing over the write path');
-    // Flat: every preview value is a top-level column, duplicates the one record array.
+    // One flat row: every preview value is a top-level column, no record array (E2E B11).
     assert.equal(proposed['odoo_host'], 'host.docker.internal');
     assert.equal(proposed['database'], 'idaria_crm_test');
     assert.equal(proposed['new_name'], 'Workshop Q1');
-    assert.deepEqual(proposed['new_partner'], [5, 'ACME GmbH']);
+    assert.equal(proposed['new_partner'], 'ACME GmbH');
+    assert.equal(proposed['new_partner_id'], 5);
     assert.equal(proposed['new_expected_revenue'], 20000);
     assert.equal(proposed['recorded_for'], 'Anna Beispiel');
-    assert.deepEqual(proposed['duplicates'], [
-      { duplicate_id: 70, duplicate_name: 'Workshop Q1', duplicate_partner: [5, 'ACME GmbH'], duplicate_stage: [1, 'New'], duplicate_expected_revenue: 1000 },
-    ]);
+    assert.equal(proposed['duplicate_count'], 1);
+    assert.deepEqual(proposed['duplicate_ids'], [70]);
+    assert.deepEqual(proposed['duplicates'], ['#70 Workshop Q1 · ACME GmbH · New · 1000']);
     for (const [key, value] of Object.entries(proposed)) {
-      if (key === 'duplicates') continue;
-      assert.ok(value === null || typeof value !== 'object' || (Array.isArray(value) && value.length === 2), `column ${key} is nested`);
+      if (key === 'duplicates' || key === 'duplicate_ids') {
+        assert.ok(Array.isArray(value) && value.every((v) => typeof v !== 'object'), `column ${key} holds records`);
+        continue;
+      }
+      assert.ok(value === null || typeof value !== 'object', `column ${key} is nested`);
       if (key !== 'recorded_for') assert.doesNotMatch(JSON.stringify(value), /Anna Beispiel/, `caller name in ${key}`);
     }
 
@@ -200,7 +214,8 @@ describe('propose → confirm (W1 opportunity)', () => {
     assert.equal(written['record_id'], 101);
     assert.equal(written['record_url'], `${CRM_URL}/web#id=101&model=crm.lead&view_type=form`);
     assert.equal(written['log_note_id'], 9001);
-    assert.deepEqual(written['partner'], [5, 'ACME GmbH']);
+    assert.equal(written['partner'], 'ACME GmbH');
+    assert.equal(written['partner_id'], 5);
     assert.equal(written['recorded_for'], 'Anna Beispiel');
 
     const [create, post] = writes(h);
@@ -331,7 +346,7 @@ describe('propose → confirm (W2 note)', () => {
     assert.equal(proposed['note_text'], 'Rückruf');
     assert.equal(proposed['note_footer'], '— erfasst für <recorded_for> (idaria)');
     assert.equal(proposed['recorded_for'], 'Anna Beispiel');
-    assert.deepEqual(proposed['lead_partner'], [5, 'ACME GmbH']);
+    assert.equal(proposed['lead_partner'], 'ACME GmbH');
   });
 
   it('escapes the note body itself on Odoo before 17 and on an unknown version', async () => {
@@ -632,11 +647,19 @@ describe('empty Odoo values are left out, never shown as false (E2E B7)', () => 
     }
   });
 
-  it('a duplicate without customer or stage has no such column, a revenue of 0 stays', async () => {
+  it('a duplicate without customer or stage leaves them out of its line, a revenue of 0 stays', async () => {
     const h = harness();
     h.duplicateRows = [{ id: 70, name: 'Workshop', partner_id: false, stage_id: false, expected_revenue: 0 }];
     const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'Workshop' });
-    const dup = (proposed['duplicates'] as Array<Record<string, unknown>>)[0];
-    assert.deepEqual(dup, { duplicate_id: 70, duplicate_name: 'Workshop', duplicate_expected_revenue: 0 });
+    assert.deepEqual(proposed['duplicates'], ['#70 Workshop · 0']);
+  });
+
+  it('a preview without duplicates says so and has no duplicate list', async () => {
+    const h = harness();
+    h.duplicateRows = [];
+    const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'Workshop' });
+    assert.equal(proposed['duplicate_count'], 0);
+    assert.equal('duplicates' in proposed, false);
+    assert.equal('duplicate_ids' in proposed, false);
   });
 });

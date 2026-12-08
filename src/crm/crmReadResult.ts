@@ -8,14 +8,23 @@
  *   ("Ansprechpartner: false" came from an empty `contact_name`); a `boolean`
  *   field keeps its `false`, a field of unknown type keeps its value;
  * - a string in a field of type `html` becomes plain text
- *   ({@link htmlToPlainText}).
+ *   ({@link htmlToPlainText});
+ * - a `many2one` pair `[14, "Azure Interior"]` becomes its display name in
+ *   the field's own column and its record id in a column `<field>_id`
+ *   (`partner_id: "Azure Interior"`, `partner_id_id: 14`); an unset one is
+ *   `null` in both. A table (`deliver_data`) shows the name instead of the
+ *   pair, and the agent keeps the id for the next query.
  *
- * Column names stay as they are, so the declared `piiFields` paths and the
- * operator's `non_personal_fields` entries (`odoo_crm_execute:mail.message/body`)
- * still match. Accounting and HR results are not touched.
+ * Every column Odoo returned keeps its name and holds the same field, so the
+ * operator's `non_personal_fields` entries (`odoo_crm_execute:crm.lead/stage_id`,
+ * `odoo_crm_execute:mail.message/body`) still match; the declared `piiFields`
+ * name the label columns (`odooToolkit.ts`). Accounting and HR results are
+ * not touched.
  *
  * No import of `odooCore`: it imports this module.
  */
+
+import { htmlToPlainText } from './htmlToPlainText.js';
 
 /** Field name → Odoo field type (`char`, `many2one`, `boolean` …). */
 export type FieldTypes = ReadonlyMap<string, string>;
@@ -47,6 +56,11 @@ export function fieldTypesFromFieldsGet(raw: unknown): FieldTypes {
   return types;
 }
 
+/** The column of a many2one field's record id: `partner_id` → `partner_id_id`. */
+export function many2oneIdColumn(field: string): string {
+  return `${field}_id`;
+}
+
 function normalizeValue(value: unknown, type: string | undefined): unknown {
   if (type === undefined) return value;
   if (value === false && type !== 'boolean') return null;
@@ -54,118 +68,37 @@ function normalizeValue(value: unknown, type: string | undefined): unknown {
   return value;
 }
 
+/** `[id, label]` → `{ label, id }`; an unset value → nulls; anything else → undefined. */
+function many2oneParts(value: unknown): { label: string | null; id: number | null } | undefined {
+  if (value === false || value === null) return { label: null, id: null };
+  if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== 'number') return undefined;
+  return { label: typeof value[1] === 'string' ? value[1] : null, id: value[0] };
+}
+
 function normalizeRow(row: unknown, types: FieldTypes): unknown {
   if (typeof row !== 'object' || row === null || Array.isArray(row)) return row;
+  const record = row as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
-    out[key] = normalizeValue(value, types.get(key));
+  for (const [key, value] of Object.entries(record)) {
+    const type = types.get(key);
+    const parts = type === 'many2one' ? many2oneParts(value) : undefined;
+    // A record that has a field of that name already keeps the pair.
+    if (parts !== undefined && !(many2oneIdColumn(key) in record)) {
+      out[key] = parts.label;
+      out[many2oneIdColumn(key)] = parts.id;
+      continue;
+    }
+    out[key] = normalizeValue(value, type);
   }
   return out;
 }
 
 /**
- * A CRM `search_read` / `read` result with unset values as `null` and HTML
- * fields as plain text. Anything but an array of records is returned as is.
+ * A CRM `search_read` / `read` result with unset values as `null`, HTML
+ * fields as plain text and many2one pairs split into name and id. Anything
+ * but an array of records is returned as is.
  */
 export function normalizeCrmRecords(result: unknown, types: FieldTypes): unknown {
   if (!Array.isArray(result)) return result;
   return result.map((row) => normalizeRow(row, types));
-}
-
-/** Tags whose content is no text: dropped with everything inside. */
-const NON_TEXT_ELEMENTS = /<(script|style|head|title|template|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
-const COMMENTS = /<!--[\s\S]*?(?:-->|$)/g;
-const LINE_BREAK = /<br\b[^>]*>/gi;
-/** Closing (or opening) a block element ends a line. */
-const BLOCK_BOUNDARY =
-  /<\/?(?:p|div|section|article|header|footer|blockquote|pre|h[1-6]|ul|ol|table|thead|tbody|tr|hr)\b[^>]*>/gi;
-const LIST_ITEM_START = /<li\b[^>]*>/gi;
-const LIST_ITEM_END = /<\/li\s*>/gi;
-const TABLE_CELL_END = /<\/t[dh]\s*>/gi;
-const ANY_TAG = /<\/?[a-zA-Z!?][^>]*>/g;
-/** A tag cut off at the end of a broken body (`… <p class="x`). */
-const UNCLOSED_TAG_AT_END = /<\/?[a-zA-Z!?][^>]*$/;
-const ENTITY = /&(#[xX][0-9a-fA-F]{1,8}|#[0-9]{1,10}|[a-zA-Z][a-zA-Z0-9]{1,31});/g;
-
-const NAMED_ENTITIES: Readonly<Record<string, string>> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  shy: '',
-  auml: 'ä',
-  ouml: 'ö',
-  uuml: 'ü',
-  Auml: 'Ä',
-  Ouml: 'Ö',
-  Uuml: 'Ü',
-  szlig: 'ß',
-  eacute: 'é',
-  egrave: 'è',
-  agrave: 'à',
-  euro: '€',
-  copy: '©',
-  reg: '®',
-  trade: '™',
-  deg: '°',
-  sect: '§',
-  middot: '·',
-  bull: '•',
-  hellip: '…',
-  ndash: '–',
-  mdash: '—',
-  laquo: '«',
-  raquo: '»',
-  lsquo: '‘',
-  rsquo: '’',
-  sbquo: '‚',
-  ldquo: '“',
-  rdquo: '”',
-  bdquo: '„',
-};
-
-const REPLACEMENT_CHARACTER = '�';
-
-function decodeEntity(match: string, body: string): string {
-  if (body.startsWith('#')) {
-    const hex = body[1] === 'x' || body[1] === 'X';
-    const code = Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
-    const valid = Number.isInteger(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
-    return valid ? String.fromCodePoint(code) : REPLACEMENT_CHARACTER;
-  }
-  return NAMED_ENTITIES[body] ?? match;
-}
-
-/**
- * HTML as plain text: paragraphs, block elements and `<br>` become line
- * breaks, list items start with `- `, every tag is removed (script and style
- * with their content), entities are decoded, blanks are folded and empty
- * lines dropped.
- * String work only: nothing is parsed into a DOM, nothing is fetched (an
- * `<img src>` or a link target is dropped with its tag). Broken HTML (an
- * unclosed tag or comment, a stray `<`) gives text, never an error.
- */
-export function htmlToPlainText(html: string): string {
-  const text = html
-    .replace(COMMENTS, '')
-    .replace(NON_TEXT_ELEMENTS, '')
-    // Source line breaks are layout, as in a browser; tags set the lines.
-    .replace(/\s+/g, ' ')
-    .replace(LINE_BREAK, '\n')
-    .replace(LIST_ITEM_START, '\n- ')
-    .replace(LIST_ITEM_END, '\n')
-    .replace(TABLE_CELL_END, ' ')
-    .replace(BLOCK_BOUNDARY, '\n')
-    .replace(ANY_TAG, '')
-    .replace(UNCLOSED_TAG_AT_END, '')
-    .replace(ENTITY, decodeEntity);
-  return text
-    .split('\n')
-    .map((line) => line.replace(/[ \t ]+/g, ' ').trim())
-    .join('\n')
-    // `<p>a</p><p>b</p>` is two lines, not two lines with a blank between.
-    .replace(/\n{2,}/g, '\n')
-    .trim();
 }

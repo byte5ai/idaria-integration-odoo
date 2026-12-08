@@ -245,8 +245,10 @@ describe('CRM scope — mail.message gives internal log notes of crm.lead only (
     if (outcome.ok) {
       const { model: _model, ...expected } = note(129);
       void _model;
-      // E2E B7: the note text arrives as plain text, not as HTML.
-      assert.deepEqual(outcome.result, [{ ...expected, body: 'Notiz 129' }]);
+      // E2E B7: the note text arrives as plain text, many2one values as name + id.
+      assert.deepEqual(outcome.result, [
+        { ...expected, body: 'Notiz 129', subtype_id: 'Note', subtype_id_id: NOTE_SUBTYPE, author_id: 'idaria CRM', author_id_id: 3 },
+      ]);
     }
     assert.deepEqual(published, [], 'messages are no graph entities');
   });
@@ -376,8 +378,8 @@ describe('CRM scope — tools and schema', () => {
     const tool = createOdooExecuteTool('crm', { client: stubClient(() => []), entityRefBus: newBus() });
     const paths = (tool.piiFields ?? []).map((f) => `${f.path}:${f.type ?? 'PERSON'}`);
     for (const expected of [
-      '[].partner_id[1]:PERSON',
-      '[].user_id[1]:PERSON',
+      '[].partner_id:PERSON',
+      '[].user_id:PERSON',
       '[].contact_name:PERSON',
       '[].email_from:EMAIL',
       '[].email:EMAIL',
@@ -387,12 +389,17 @@ describe('CRM scope — tools and schema', () => {
       '[].vat:ORG',
       '[].zip:ADDRESS',
       '[].city:ADDRESS',
-      '[].create_uid[1]:PERSON',
-      '[].activity_user_id[1]:PERSON',
-      '[].author_id[1]:PERSON',
+      '[].create_uid:PERSON',
+      '[].activity_user_id:PERSON',
+      '[].author_id:PERSON',
     ]) {
       assert.ok(paths.includes(expected), expected);
     }
+    // E2E B7: CRM many2one values are split into name and `<field>_id`; the
+    // name column is declared, keyed by the id column, no `[id, name]` path.
+    const partner = (tool.piiFields ?? []).find((f) => f.path === '[].partner_id');
+    assert.equal(partner?.idPath, '[].partner_id_id');
+    assert.equal((tool.piiFields ?? []).some((f) => /\[\d\]$/.test(f.path)), false);
     // ADR 0429: the note text is not declared, so the operator's
     // `non_personal_fields` entry can clear it; nothing else named `body`.
     assert.equal((tool.piiFields ?? []).some((f) => f.path.includes('body')), false);
