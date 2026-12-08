@@ -9,6 +9,7 @@ import {
 } from '@idaria/integration-odoo';
 import type { OdooClient, OdooReadToolDeps } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
+import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
 
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
@@ -33,7 +34,7 @@ function stubClient(
 }
 
 function deps(client: OdooClient): OdooReadToolDeps {
-  return { client, entityRefBus: newBus() };
+  return { client, entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER };
 }
 
 describe('scopeForModel', () => {
@@ -115,6 +116,22 @@ describe('odoo_query refusals', () => {
       assert.match(out, expected, JSON.stringify(input));
       assert.doesNotMatch(out, /"records"/);
     }
+    assert.equal(called, false);
+  });
+
+  it('answers an unavailable accounting filter as such, not as no records', async () => {
+    let called = false;
+    const handler = createOdooQueryHandler({
+      ...deps(
+        stubClient(() => {
+          called = true;
+          return [];
+        }),
+      ),
+      accountingFilter: { pinsFor: async () => { throw new Error('timeout'); } },
+    });
+    const out = await handler({ model: 'account.move', fields: ['name'] });
+    assert.match(out, /accounting_filter_unavailable — account\.move/);
     assert.equal(called, false);
   });
 });

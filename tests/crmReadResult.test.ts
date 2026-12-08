@@ -9,6 +9,7 @@ import {
 } from '@idaria/integration-odoo';
 import type { OdooClient } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
+import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
 
 // E2E finding B7: CRM read results show unset values as `null` (not Odoo's
 // `false`) and note texts as plain text (not HTML). Accounting and HR stay raw.
@@ -71,7 +72,7 @@ describe('CRM read results — unset values (E2E B7)', () => {
     const calls: Call[] = [];
     const outcome = await executeOdoo(
       { scope: 'crm', model: 'crm.lead', method: 'search_read', positionalArgs: [[]], kwargs: { fields: Object.keys(LEAD_ROW) } },
-      { client: leadClient(calls), entityRefBus: newBus() },
+      { client: leadClient(calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, true);
     if (!outcome.ok) return;
@@ -101,7 +102,7 @@ describe('CRM read results — unset values (E2E B7)', () => {
     );
     const outcome = await executeOdoo(
       { scope: 'crm', model: 'crm.lead', method: 'search_read', positionalArgs: [[]], kwargs: { fields: ['partner_id', 'name'] } },
-      { client, entityRefBus: newBus() },
+      { client, entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, true);
     if (outcome.ok) {
@@ -116,7 +117,7 @@ describe('CRM read results — unset values (E2E B7)', () => {
     const client = stubClient((call) => (call.method === 'fields_get' ? types : [row]));
     const outcome = await executeOdoo(
       { scope: 'crm', model: 'crm.lead', method: 'read', positionalArgs: [[48]], kwargs: {} },
-      { client, entityRefBus: newBus() },
+      { client, entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, true);
     if (outcome.ok) assert.deepEqual(outcome.result, [row]);
@@ -125,7 +126,7 @@ describe('CRM read results — unset values (E2E B7)', () => {
   it('normalises read the same way', async () => {
     const outcome = await executeOdoo(
       { scope: 'crm', model: 'crm.lead', method: 'read', positionalArgs: [[48]], kwargs: { fields: ['contact_name', 'active'] } },
-      { client: leadClient([]), entityRefBus: newBus() },
+      { client: leadClient([]), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, true);
     if (outcome.ok) {
@@ -137,7 +138,7 @@ describe('CRM read results — unset values (E2E B7)', () => {
 
   it('reads the field types once per model through the response cache', async () => {
     const calls: Call[] = [];
-    const deps = { client: leadClient(calls), entityRefBus: newBus(), responseCache: new OdooResponseCache() };
+    const deps = { client: leadClient(calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER, responseCache: new OdooResponseCache() };
     for (let i = 0; i < 3; i += 1) {
       await executeOdoo(
         { scope: 'crm', model: 'crm.lead', method: 'search_read', positionalArgs: [[]], kwargs: { fields: ['contact_name'] } },
@@ -157,7 +158,7 @@ describe('CRM read results — unset values (E2E B7)', () => {
             throw new Error('AccessError');
           },
         }),
-        entityRefBus: newBus(),
+        entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER,
       },
     );
     assert.equal(outcome.ok, true);
@@ -173,14 +174,14 @@ describe('CRM read results — unset values (E2E B7)', () => {
       const calls: Call[] = [];
       await executeOdoo(
         { scope: 'crm', model: 'crm.lead', method, positionalArgs: [[]], kwargs: {} },
-        { client: stubClient(() => result, calls), entityRefBus: newBus() },
+        { client: stubClient(() => result, calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.deepEqual(calls.map((c) => c.method), [method], method);
     }
   });
 
   it('the CRM odoo_execute shows null, keeps its column names and its PII declaration', async () => {
-    const tool = createOdooExecuteTool('crm', { client: leadClient([]), entityRefBus: newBus() });
+    const tool = createOdooExecuteTool('crm', { client: leadClient([]), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
     const answer = await tool.handle({ model: 'crm.lead', method: 'search_read', positional_args: [[]], kwargs: { fields: ['contact_name', 'partner_id'] } });
     const [row] = JSON.parse(answer) as Array<Record<string, unknown>>;
     assert.deepEqual(Object.keys(row ?? {}).sort(), [...Object.keys(LEAD_ROW), 'partner_id_id'].sort());
@@ -213,7 +214,7 @@ describe('CRM read results — note texts (E2E B7)', () => {
     }, calls);
     const outcome = await executeOdoo(
       { scope: 'crm', model: 'mail.message', method: 'search_read', positionalArgs: [PIN], kwargs: { fields: ['id', 'body', 'author_id'] } },
-      { client, entityRefBus: newBus() },
+      { client, entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, true);
     if (outcome.ok) {
@@ -235,7 +236,7 @@ describe('Accounting and HR read results stay as Odoo sends them (B7 regression)
       const calls: Call[] = [];
       const outcome = await executeOdoo(
         { scope, model, method: 'search_read', positionalArgs: [[]], kwargs: { fields: Object.keys(row) } },
-        { client: stubClient(() => [row], calls), entityRefBus: newBus() },
+        { client: stubClient(() => [row], calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.equal(outcome.ok, true);
       if (outcome.ok) assert.deepEqual(outcome.result, [row]);

@@ -2,6 +2,7 @@ import type { OdooClient } from './odooClient.js';
 import type { EntityRefBus } from './kernel-types.js';
 import { extractOdooEntityRefs } from './odooEntityExtractor.js';
 import { isCacheable, type OdooResponseCache } from './odooResponseCache.js';
+import { EXCLUDING_MODELS, type AccountingFilter, type DomainTerm } from './accountingExclusions.js';
 import {
   MAIL_MESSAGE_ALLOWED_FIELDS,
   MAIL_MESSAGE_MODEL,
@@ -221,7 +222,8 @@ export type OdooCoreError =
   | { kind: 'model_not_allowed'; model: string; scope: OdooScope }
   | { kind: 'hr_red_line_field'; field: string }
   | { kind: 'field_not_allowed'; model: string; field: string }
-  | { kind: 'domain_not_allowed'; model: string; reason: string };
+  | { kind: 'domain_not_allowed'; model: string; reason: string }
+  | { kind: 'filter_unavailable'; model: string };
 
 export interface OdooExecuteArgs {
   scope: OdooScope;
@@ -242,6 +244,10 @@ export async function executeOdoo(
     client: OdooClient;
     entityRefBus: EntityRefBus;
     responseCache?: OdooResponseCache;
+    /** Payroll and private contacts out of the accounting scope
+     *  (`accountingExclusions.ts`). Without it, an accounting read of an
+     *  {@link EXCLUDING_MODELS} model is refused. */
+    accountingFilter?: AccountingFilter;
   },
 ): Promise<{ ok: true; result: unknown } | { ok: false; error: OdooCoreError }> {
   if (!ALLOWED_METHODS.has(args.method)) {
@@ -252,6 +258,14 @@ export async function executeOdoo(
       ok: false,
       error: { kind: 'model_not_allowed', model: args.model, scope: args.scope },
     };
+  }
+  // The CRM scope accepts the same request shape as the accounting scope
+  // (allow-listed operators, plain domains, exact field forms).
+  if (args.scope === 'crm' && args.method !== 'fields_get') {
+    const shape = requestShape(args);
+    if ('refusal' in shape) return { ok: false, error: shape.refusal };
+    const field = refusedCrmUserPath(shape.paths);
+    if (field !== undefined) return { ok: false, error: { kind: 'field_not_allowed', model: args.model, field } };
   }
   if (args.scope === 'hr') {
     const violation = findRedLineFieldViolation(args.model, args.kwargs);
@@ -267,13 +281,16 @@ export async function executeOdoo(
     const refusal = checkMailMessageRequest(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
-  if (args.scope === 'crm') {
-    const refusal = checkCrmUserTraversal(args);
-    if (refusal !== undefined) return { ok: false, error: refusal };
-  }
+  let filteredGroups = false;
   if (args.scope === 'accounting' && args.method !== 'fields_get') {
     const refusal = await refusedAccountingPath(args, deps);
     if (refusal !== undefined) return { ok: false, error: refusal };
+    if (EXCLUDING_MODELS.has(args.model)) {
+      const filtered = await withAccountingFilter(args, deps);
+      if ('error' in filtered) return { ok: false, error: filtered.error };
+      args = filtered.request;
+      filteredGroups = args.method === 'read_group';
+    }
   }
   // Internal log notes only: the plugin adds the note pin and filters rows.
   let noteFilter: ((result: unknown) => unknown) | undefined;
@@ -285,6 +302,8 @@ export async function executeOdoo(
   }
 
   let result = await executeCached(args, deps);
+  // A group's `__domain` repeats the filter's conditions, ids included.
+  if (filteredGroups) result = withoutGroupDomains(result);
   if (args.scope === 'hr') {
     result = stripRedLineFields(args.model, result);
   }
@@ -552,21 +571,19 @@ const CRM_USER_RELATIONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * In the CRM scope a domain may not reach past a user's name through a
- * relation (`user_id.login`, `create_uid.email` …): that would read
- * `res.users` fields the name-only rule keeps closed, as an existence test.
- * `user_id.name` / `user_id.display_name` / `user_id.id` stay allowed.
+ * In the CRM scope a path may not reach past a user's name through a relation
+ * (`user_id.login`, `create_uid.email` …), in a domain, `fields`, `groupby`,
+ * an aggregate or `order`: that would read `res.users` fields the name-only
+ * rule keeps closed. `user_id.name` / `user_id.display_name` / `user_id.id`
+ * stay allowed. Returns the first refused path.
  */
-function checkCrmUserTraversal(args: OdooExecuteArgs): OdooCoreError | undefined {
-  const domains = [args.kwargs['domain'], args.method === 'read' ? undefined : args.positionalArgs[0]];
-  for (const field of domains.flatMap((domain) => domainFields(domain))) {
+function refusedCrmUserPath(paths: readonly string[]): string | undefined {
+  for (const field of paths) {
     const segments = field.split('.');
     for (let i = 0; i < segments.length - 1; i += 1) {
       if (!CRM_USER_RELATIONS.has(segments[i] ?? '')) continue;
       const rest = segments.slice(i + 1);
-      if (rest.length !== 1 || !RES_USERS_ALLOWED_FIELDS.has(rest[0] ?? '')) {
-        return { kind: 'field_not_allowed', model: args.model, field };
-      }
+      if (rest.length !== 1 || !RES_USERS_ALLOWED_FIELDS.has(rest[0] ?? '')) return field;
     }
   }
   return undefined;
@@ -585,7 +602,7 @@ const PERSONNEL_FIELDS = new Set<string>(['km_home_work', 'birthday', 'place_of_
 const OUTSIDE_SCOPE_KEEP = new Set<string>(['id', 'name', 'display_name']);
 
 /**
- * The domain operators the accounting scope accepts. An allow-list: a
+ * The domain operators the accounting and CRM scopes accept. An allow-list: a
  * sub-domain (`any`, `not any`, and the unchecked `any!` / `not any!` of newer
  * Odoo versions) and any operator a later Odoo adds are refused.
  */
@@ -609,7 +626,7 @@ const GROUPBY_RE = new RegExp(`^(${PATH})(?::${IDENT})?$`);
 /** One part of an `order`: `date desc`, `name asc nulls last`. */
 const ORDER_PART_RE = new RegExp(`^\\s*(${PATH})(?:\\s+(?:asc|desc))?(?:\\s+nulls\\s+(?:first|last))?\\s*$`, 'i');
 
-type AccountingShape = { readonly paths: string[] } | { readonly refusal: OdooCoreError };
+type RequestShape = { readonly paths: string[] } | { readonly refusal: OdooCoreError };
 
 /** Why a domain is not one the accounting scope reads, or `undefined`. */
 function refusedDomain(domain: unknown): string | undefined {
@@ -646,14 +663,14 @@ const POSITIONAL = {
 } as const satisfies Record<string, { fields?: number; groupby?: number; order?: number }>;
 
 /**
- * The shape the accounting scope accepts, and every field path the request
+ * The shape the accounting and CRM scopes accept, and every field path the request
  * names: domains (allow-listed operators, scalar values), `fields` (a field
  * path; in `read_group` also `field:agg` or `alias:agg(field)`), `groupby`
  * (`field` or `field:granularity`), `order` / `orderby` (`field [asc|desc]
  * [nulls first|last]`). Anything else is refused.
  */
-function accountingShape(args: OdooExecuteArgs): AccountingShape {
-  const refuse = (reason: string): AccountingShape => ({ refusal: { kind: 'domain_not_allowed', model: args.model, reason } });
+function requestShape(args: OdooExecuteArgs): RequestShape {
+  const refuse = (reason: string): RequestShape => ({ refusal: { kind: 'domain_not_allowed', model: args.model, reason } });
   const paths: string[] = [];
   for (const domain of domainsOf(args)) {
     const reason = refusedDomain(domain);
@@ -695,20 +712,97 @@ function accountingShape(args: OdooExecuteArgs): AccountingShape {
 }
 
 /**
+ * The request with the accounting filter's conditions in front of each of its
+ * domains (keyword `domain`, Odoo 16 `args`, positional), or, for `read`,
+ * with its ids narrowed to the records the conditions keep. Conditions first:
+ * an operator of the caller's domain cannot take them as its operand.
+ */
+async function withAccountingFilter(
+  args: OdooExecuteArgs,
+  deps: { client: OdooClient; accountingFilter?: AccountingFilter },
+): Promise<{ readonly request: OdooExecuteArgs } | { readonly error: OdooCoreError }> {
+  const unavailable = { error: { kind: 'filter_unavailable', model: args.model } } as const;
+  if (deps.accountingFilter === undefined) return unavailable;
+  let pins: readonly DomainTerm[] | undefined;
+  try {
+    pins = await deps.accountingFilter.pinsFor(args.model);
+  } catch {
+    // The filter logs the cause on the server (`accountingExclusions.ts`);
+    // the answer stays neutral.
+    return unavailable;
+  }
+  if (pins === undefined || pins.length === 0) return { request: args };
+  const terms = pins.map(([field, operator, value]) => [field, operator, Array.isArray(value) ? [...value] : value]);
+  if (args.method === 'read') {
+    if ('ids' in args.kwargs) {
+      return { error: { kind: 'domain_not_allowed', model: args.model, reason: 'pass the ids of read as its first argument' } };
+    }
+    const raw = args.positionalArgs[0];
+    const ids = typeof raw === 'number' ? [raw] : raw;
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'number' && Number.isInteger(id) && id > 0)) {
+      return { error: { kind: 'domain_not_allowed', model: args.model, reason: 'the first argument of read must be a list of record ids' } };
+    }
+    const kept = await deps.client.execute({
+      model: args.model,
+      method: 'search',
+      positionalArgs: [[['id', 'in', ids], ...terms]],
+      kwargs: { context: { active_test: false } },
+    });
+    const keep = new Set(Array.isArray(kept) ? kept : []);
+    return { request: { ...args, positionalArgs: [ids.filter((id) => keep.has(id)), ...args.positionalArgs.slice(1)] } };
+  }
+  const pinned = (domain: unknown): unknown[] => [...terms, ...(domain as unknown[])];
+  const kwargs = { ...args.kwargs };
+  let positionalArgs = [...args.positionalArgs];
+  let placed = false;
+  for (const key of ['domain', 'args']) {
+    if (key in kwargs) {
+      kwargs[key] = pinned(kwargs[key]);
+      placed = true;
+    }
+  }
+  if (positionalArgs.length > 0) {
+    positionalArgs[0] = pinned(positionalArgs[0]);
+    placed = true;
+  }
+  if (!placed) positionalArgs = [terms];
+  return { request: { ...args, kwargs, positionalArgs } };
+}
+
+/** `read_group` rows without their `__domain`. */
+function withoutGroupDomains(result: unknown): unknown {
+  if (!Array.isArray(result)) return result;
+  return result.map((row) => {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) return row;
+    const { __domain: _dropped, ...rest } = row as Record<string, unknown>;
+    return rest;
+  });
+}
+
+/**
+ * x2many relations a path may follow into a model the accounting filter
+ * narrows: the lines of a journal entry the filter kept. Any other x2many
+ * path into such a model would reach records the filter leaves out.
+ */
+const FILTERED_X2MANY_KEEP: ReadonlySet<string> = new Set(['account.move.line_ids', 'account.move.invoice_line_ids']);
+
+/**
  * ADR 0424 — the accounting scope reads no personnel data behind a relation.
  * Each dotted path is followed through the models its relations point to
  * (`fields_get`, response-cached): a path may run through accounting models
  * freely; once it reaches a model outside the accounting scope it may only
  * name who that is (`id`, `name`, `display_name`). A request outside the
- * accepted shape ({@link accountingShape}: allow-listed operators only, so no
- * sub-domain), a relation that cannot be resolved, and a field named like
- * private or personnel data are refused. Returns the first refusal.
+ * accepted shape ({@link requestShape}: allow-listed operators only, so no
+ * sub-domain), a relation that cannot be resolved, an x2many relation into a
+ * model the accounting filter narrows (but a journal entry's own lines), and a
+ * field named like private or personnel data are refused. Returns the first
+ * refusal.
  */
 async function refusedAccountingPath(
   args: OdooExecuteArgs,
   deps: { client: OdooClient; responseCache?: OdooResponseCache },
 ): Promise<OdooCoreError | undefined> {
-  const shape = accountingShape(args);
+  const shape = requestShape(args);
   if ('refusal' in shape) return shape.refusal;
   const refuse = (field: string): OdooCoreError => ({ kind: 'field_not_allowed', model: args.model, field });
   const { paths } = shape;
@@ -744,6 +838,14 @@ async function refusedAccountingPath(
           ? ((field as Record<string, unknown>)['relation'] as string)
           : undefined;
       if (relation === undefined) return refuse(raw);
+      const type = (field as Record<string, unknown>)['type'];
+      if (
+        (type === 'one2many' || type === 'many2many') &&
+        EXCLUDING_MODELS.has(relation) &&
+        !FILTERED_X2MANY_KEEP.has(`${model}.${segments[i] ?? ''}`)
+      ) {
+        return refuse(raw);
+      }
       if (!ALLOWED_MODELS.accounting.has(relation)) {
         const rest = segments.slice(i + 1);
         if (rest.length === 1 && OUTSIDE_SCOPE_KEEP.has(rest[0] ?? '')) break;

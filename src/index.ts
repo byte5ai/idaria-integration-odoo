@@ -70,6 +70,17 @@ export {
   restrictedOdooClient,
 } from './hrServiceAccess.js';
 export type { RestrictedClientDeps, RestrictedOdooClient } from './hrServiceAccess.js';
+export {
+  AccountingExclusions,
+  EXCLUDING_MODELS,
+  FILTER_UNAVAILABLE_TEXT,
+  PAYROLL_SETUP_KEYS,
+  STRUCTURE_TTL_MS,
+  odooMajorVersion,
+  parsePayrollSettings,
+  payrollSetupNotice,
+} from './accountingExclusions.js';
+export type { AccountingFilter, DomainTerm, PayrollSettings } from './accountingExclusions.js';
 
 export { boundedResultJson, createOdooExecuteTool } from './odooToolkit.js';
 

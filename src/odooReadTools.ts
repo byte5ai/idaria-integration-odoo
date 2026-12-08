@@ -23,6 +23,7 @@
 
 import { z } from 'zod';
 
+import { FILTER_UNAVAILABLE_TEXT, type AccountingFilter } from './accountingExclusions.js';
 import { OdooClientError, type OdooClient, type OdooServerVersion } from './odooClient.js';
 import {
   ALLOWED_METHODS,
@@ -44,6 +45,7 @@ export interface OdooReadToolDeps {
   client: OdooClient;
   entityRefBus: EntityRefBus;
   responseCache?: OdooResponseCache;
+  accountingFilter?: AccountingFilter;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,6 +108,8 @@ async function runRead(
           };
         case 'domain_not_allowed':
           return { ok: false, message: `Error: domain_not_allowed — ${outcome.error.model}: ${outcome.error.reason}.` };
+        case 'filter_unavailable':
+          return { ok: false, message: FILTER_UNAVAILABLE_TEXT(outcome.error.model) };
         default: {
           // A refusal is never an empty result: a new kind fails here first.
           const unknown: never = outcome.error;

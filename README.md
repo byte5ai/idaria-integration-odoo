@@ -24,6 +24,7 @@ contributes the native `enrich_company` tool.
 | Entity sync | `odooEntitySync.ts`, `odooEntityExtractor.ts` |
 | Company enrichment | NorthData + OpenRegister clients, fact mappers, ingest pipelines, `enrich_company` tool |
 | Service surface | Publishes `odoo.client`, `odoo.cache`, `odoo.schema`, `odoo.enrich`, `odoo.agentToolkit.{accounting,hr}` to the service registry. HR records go to `@idaria/agent-odoo-hr` only: other consumers get `odoo.client` as a read-only facade over the accounting models (schema of HR models via `fields_get` stays), a cache of their own, and `undefined` for the HR toolkit services |
+| Accounting scope | Payroll accounts and journals and private employee contacts are not part of the accounting scope (`accountingExclusions.ts`); set `odoo_payroll_accounts` and `odoo_payroll_journals`; they are also recognised by name |
 | CRM (0.9.0, ADR 0421) | Optional second connection for a sales-only Odoo user; `odoo.agentToolkit.crm` with CRM reads and, opt-in, the preview/confirm write path (`src/crm/`). See [`INTEGRATION.md`](INTEGRATION.md) |
 
 ### Network and TLS

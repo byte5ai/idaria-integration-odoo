@@ -26,7 +26,17 @@ export interface OdooEntitySyncOptions {
    *  e.g. 10 000 partners. Defaults to 5 000. */
   maxPerModel?: number;
   log?: (msg: string) => void;
+  /** Payroll accounts and journals and private employee contacts stay out of
+   *  the graph (`accountingExclusions.ts`). When they cannot be resolved, the
+   *  model is not synced in that pass. */
+  exclusions?: SyncExclusions;
 }
+
+export interface SyncExclusions {
+  excludedIds(model: 'res.partner' | 'account.account' | 'account.journal'): Promise<readonly number[]>;
+}
+
+const EXCLUDED_IN_SYNC: ReadonlySet<string> = new Set(['res.partner', 'account.account', 'account.journal']);
 
 /** One sync pass across all configured models. Returns per-model counts. */
 export interface SyncResult {
@@ -267,6 +277,11 @@ export class OdooEntitySync {
       makeEntity: (row: Record<string, unknown>) => EntityIngest | null;
     },
   ): Promise<ModelResult> {
+    let domain = opts.domain;
+    if (this.opts.exclusions && EXCLUDED_IN_SYNC.has(model)) {
+      const excluded = await this.opts.exclusions.excludedIds(model as 'res.partner' | 'account.account' | 'account.journal');
+      if (excluded.length > 0) domain = [['id', 'not in', [...excluded]], ...domain];
+    }
     let offset = 0;
     const totals: ModelResult = {
       read: 0,
@@ -280,7 +295,7 @@ export class OdooEntitySync {
       const response = await this.opts.odoo.execute({
         model,
         method: 'search_read',
-        positionalArgs: [opts.domain],
+        positionalArgs: [domain],
         kwargs: {
           fields: opts.fields,
           limit,

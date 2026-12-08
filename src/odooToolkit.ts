@@ -17,6 +17,7 @@ import type {
   ToolPIIField,
 } from './kernel-types.js';
 import type { OdooResponseCache } from './odooResponseCache.js';
+import { FILTER_UNAVAILABLE_TEXT, type AccountingFilter } from './accountingExclusions.js';
 import { many2oneIdColumn } from './crm/crmReadResult.js';
 
 const ExecuteInputSchema = z.object({
@@ -188,6 +189,7 @@ export function createOdooExecuteTool(
     client: OdooClient;
     entityRefBus: EntityRefBus;
     responseCache?: OdooResponseCache;
+    accountingFilter?: AccountingFilter;
   },
 ): LocalSubAgentTool {
   const allowedModels = [...ALLOWED_MODELS[scope]].sort().join(', ');
@@ -270,6 +272,8 @@ export function createOdooExecuteTool(
               }`;
             case 'domain_not_allowed':
               return `Error: domain_not_allowed — ${outcome.error.model}: ${outcome.error.reason}.`;
+            case 'filter_unavailable':
+              return FILTER_UNAVAILABLE_TEXT(outcome.error.model);
             default: {
               // A refusal is never a result: a new kind fails here first.
               const unknown: never = outcome.error;
