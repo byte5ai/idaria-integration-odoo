@@ -81,10 +81,16 @@ function odooAnswers(opts: {
     if (req.model === 'hr.employee' && req.method === 'fields_get') {
       return opts.noWorkContactField ? {} : { work_contact_id: { type: 'many2one', relation: 'res.partner' } };
     }
-    if (req.model === 'hr.employee' && domain.includes('work_contact_id')) {
-      return (opts.workContacts ?? []).map((id, i) => ({ id: i + 1, work_contact_id: [id, 'Erika Musterfrau'] }));
+    const fields = (req.kwargs['fields'] as string[] | undefined) ?? [];
+    if (req.model === 'hr.employee' && fields.includes('user_id')) {
+      return [
+        ...(opts.workContacts ?? []).map((id, i) => ({ id: i + 1, user_id: false, ...(fields.includes('work_contact_id') ? { work_contact_id: [id, 'Erika Musterfrau'] } : {}) })),
+        ...(opts.userPartners ?? []).map((_, i) => ({ id: 50 + i, user_id: [900 + i, 'erika'], ...(fields.includes('work_contact_id') ? { work_contact_id: false } : {}) })),
+      ];
     }
-    if (req.model === 'res.partner' && domain.includes('employee_ids')) return opts.userPartners ?? [];
+    if (req.model === 'res.users' && req.method === 'read') {
+      return (req.positionalArgs[0] as number[]).map((id) => ({ id, partner_id: [(opts.userPartners ?? [])[id - 900], 'Erika Musterfrau'] }));
+    }
     if (req.model === 'account.analytic.line' && req.method === 'fields_get') {
       return {
         [opts.analyticItem ?? 'move_line_id']: { type: 'many2one', relation: 'account.move.line' },
@@ -299,10 +305,35 @@ describe('the accounting filter', () => {
     });
     await assert.rejects(v17.pinsFor('account.move'));
     assert.match(logged.join('\n'), /HR read rights/);
+    // An unknown version counts as 17+.
+    const unknown = new AccountingExclusions({
+      client: fakeOdoo(odooAnswers({ moneyJournals: [20], noWorkContactField: true }), 'custom').client,
+      settings,
+    });
+    await assert.rejects(unknown.pinsFor('account.move'));
     const { client, sent } = fakeOdoo(odooAnswers({ moneyJournals: [20], userPartners: [61], noWorkContactField: true }), '16.0');
     await new AccountingExclusions({ client, settings }).pinsFor('account.move');
     const moves = sent.find((s) => s.model === 'account.move' && s.method === 'search');
     assert.match(JSON.stringify(moves?.positionalArgs), /"partner_id","in",\[61\]/);
+  });
+
+  it('reads the contacts through the employees, and opens again as soon as the rights are there', async () => {
+    const settings = parsePayrollSettings({ accounts: '4120', journals: 'LOHN' });
+    let rights = false;
+    const reported: boolean[] = [];
+    const answers = odooAnswers({ moneyJournals: [20], workContacts: [60], userPartners: [62] });
+    const { client, sent } = fakeOdoo((req) =>
+      req.model === 'hr.employee' && req.method === 'fields_get' && !rights ? {} : answers(req),
+    );
+    const filter = new AccountingExclusions({ client, settings, onHrRights: (missing) => void reported.push(missing) });
+    await assert.rejects(filter.pinsFor('account.move'));
+    rights = true;
+    await filter.pinsFor('account.move');
+    assert.deepEqual(reported, [true, false]);
+    const moves = sent.filter((s) => s.model === 'account.move' && s.method === 'search').at(-1);
+    assert.match(JSON.stringify(moves?.positionalArgs), /"partner_id","in",\[60,62\]/);
+    // No search across employee records from the partner side.
+    assert.equal(sent.some((s) => s.model === 'res.partner' && JSON.stringify(s.positionalArgs).includes('employee_ids')), false);
   });
 
   it('without the HR app there are no employee contacts to leave out', async () => {

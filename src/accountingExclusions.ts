@@ -132,6 +132,14 @@ export function parsePayrollSettings(raw: { readonly accounts: unknown; readonly
   };
 }
 
+/** The setup notice while the technical user cannot read employees' work contacts. */
+export const HR_RIGHTS_NOTICE: PluginActionStatus = {
+  state: 'needs_action',
+  title: 'HR-Leserechte fehlen',
+  detail:
+    'Der Technical-User der Odoo-Verbindung kann die Arbeitskontakte der Mitarbeiter nicht lesen; Buchhaltungsabfragen werden abgelehnt. Gib ihm Leserechte auf Mitarbeiter (HR-Sachbearbeitung).',
+};
+
 /** Configured payroll codes that match no account or journal in Odoo. */
 export interface UnmatchedPayrollCodes {
   readonly accounts: boolean;
@@ -256,6 +264,8 @@ export interface AccountingExclusionsOptions {
   readonly log?: (message: string) => void;
   /** Called after each lookup of accounts and journals with configured codes that matched nothing. */
   readonly onUnmatched?: (unmatched: UnmatchedPayrollCodes) => void;
+  /** Called after each lookup of the structure: whether the technical user lacks HR read rights. */
+  readonly onHrRights?: (missing: boolean) => void;
 }
 
 export class AccountingExclusions implements AccountingFilter {
@@ -264,6 +274,7 @@ export class AccountingExclusions implements AccountingFilter {
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private readonly onUnmatched: ((unmatched: UnmatchedPayrollCodes) => void) | undefined;
+  private readonly onHrRights: ((missing: boolean) => void) | undefined;
   private structure: { readonly at: number; readonly value: Promise<Structure> } | undefined;
   private readonly inflight = new Map<string, Promise<readonly number[]>>();
 
@@ -273,6 +284,7 @@ export class AccountingExclusions implements AccountingFilter {
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? (() => undefined);
     this.onUnmatched = opts.onUnmatched;
+    this.onHrRights = opts.onHrRights;
   }
 
   async pinsFor(model: string): Promise<readonly PinTerm[] | undefined> {
@@ -409,9 +421,9 @@ export class AccountingExclusions implements AccountingFilter {
   private async workContactField(employees: boolean, major: number | undefined): Promise<boolean> {
     if (!employees) return false;
     const present = await this.hasField('hr.employee', 'work_contact_id', 'res.partner');
-    if (!present && (major === undefined || major >= 17)) {
-      throw new Error("employees' work contacts are not readable (the technical user needs HR read rights)");
-    }
+    const missing = !present && (major === undefined || major >= 17);
+    this.onHrRights?.(missing);
+    if (missing) throw new Error("employees' work contacts are not readable (the technical user needs HR read rights)");
     return present;
   }
 
@@ -527,20 +539,29 @@ export class AccountingExclusions implements AccountingFilter {
    */
   private async employeeContacts(structure: Structure): Promise<readonly number[]> {
     if (!structure.employees) return [];
+    // Through the employees themselves (`user_id`, `work_contact_id`), which
+    // Odoo also answers for a user without HR rights (from the public
+    // employee), then the users' partners: no search across employee records.
+    const fields = ['user_id', ...(structure.workContactField ? ['work_contact_id'] : [])];
     const ids = new Set<number>();
-    if (structure.workContactField) {
-      for (const row of await this.search('hr.employee', [['work_contact_id', '!=', false]], ['work_contact_id'])) {
-        const value = row['work_contact_id'];
-        if (Array.isArray(value) && typeof value[0] === 'number') ids.add(value[0]);
+    const users = new Set<number>();
+    const firstId = (value: unknown): number | undefined =>
+      Array.isArray(value) && typeof value[0] === 'number' ? value[0] : undefined;
+    for (const row of await this.search('hr.employee', [], fields)) {
+      const contact = firstId(row['work_contact_id']);
+      if (contact !== undefined) ids.add(contact);
+      const user = firstId(row['user_id']);
+      if (user !== undefined) users.add(user);
+    }
+    if (users.size > 0) {
+      const rows = rowsOf(
+        await this.client.execute({ model: 'res.users', method: 'read', positionalArgs: [[...users], ['partner_id']], kwargs: {} }),
+      );
+      for (const row of rows) {
+        const partner = firstId(row['partner_id']);
+        if (partner !== undefined) ids.add(partner);
       }
     }
-    const ofUsers = await this.client.execute({
-      model: 'res.partner',
-      method: 'search',
-      positionalArgs: [[['user_ids.employee_ids', '!=', false]]],
-      kwargs: { ...ALL_RECORDS },
-    });
-    for (const id of idsOf(ofUsers)) ids.add(id);
     return [...ids].sort((a, b) => a - b);
   }
 

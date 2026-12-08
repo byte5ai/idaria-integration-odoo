@@ -62,7 +62,13 @@ import {
   type OdooSchemaService,
 } from './odooSchema.js';
 import type { OdooReadToolDeps } from './odooReadTools.js';
-import { AccountingExclusions, PAYROLL_SETUP_KEYS, parsePayrollSettings, payrollSetupNotice } from './accountingExclusions.js';
+import {
+  AccountingExclusions,
+  HR_RIGHTS_NOTICE,
+  PAYROLL_SETUP_KEYS,
+  parsePayrollSettings,
+  payrollSetupNotice,
+} from './accountingExclusions.js';
 import type { CrmTurnContextSource } from './crm/crmCallContext.js';
 import { CrmDraftStore } from './crm/crmDrafts.js';
 import { CRM_SETUP_KEYS, readCrmWritesEnabled, readOdooCrmConnectionSettings } from './crm/crmSettings.js';
@@ -197,11 +203,22 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
     authObserver: createAuthStatusReporter(ctx.status, () => payrollNotice),
   });
   const cache = new OdooResponseCache();
+  let unmatchedCodes = { accounts: false, journals: false };
+  let hrRightsMissing = false;
+  const updatePayrollNotice = (): void =>
+    showPayrollNotice(hrRightsMissing ? HR_RIGHTS_NOTICE : payrollSetupNotice(payrollSettings, unmatchedCodes));
   const accountingFilter = new AccountingExclusions({
     client,
     settings: payrollSettings,
     log: warn,
-    onUnmatched: (unmatched) => showPayrollNotice(payrollSetupNotice(payrollSettings, unmatched)),
+    onUnmatched: (unmatched) => {
+      unmatchedCodes = unmatched;
+      updatePayrollNotice();
+    },
+    onHrRights: (missing) => {
+      hrRightsMissing = missing;
+      updatePayrollNotice();
+    },
   });
 
   // Phase 5B M3+M4: publish scope-locked `odoo_execute` LocalSubAgentTools
