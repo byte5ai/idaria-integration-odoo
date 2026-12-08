@@ -10,6 +10,7 @@ import {
 import type { OdooClient } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
 import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
+import { schemaAnswer } from './support/schema.js';
 
 // E2E finding B7: CRM read results show unset values as `null` (not Odoo's
 // `false`) and note texts as plain text (not HTML). Accounting and HR stay raw.
@@ -28,7 +29,7 @@ function stubClient(impl: (call: Call) => unknown, calls: Call[] = []): OdooClie
   return {
     execute: async (req: Call) => {
       calls.push(req);
-      return impl(req);
+      return schemaAnswer(req.method, impl(req));
     },
     getDb: async () => 'db',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -149,7 +150,7 @@ describe('CRM read results — unset values (E2E B7)', () => {
     assert.equal(calls.filter((c) => c.method === 'search_read').length, 3);
   });
 
-  it('keeps every value when fields_get fails, and the read still succeeds', async () => {
+  it('reads nothing when fields_get fails: the paths cannot be checked (fail closed)', async () => {
     const outcome = await executeOdoo(
       { scope: 'crm', model: 'crm.lead', method: 'search_read', positionalArgs: [[]], kwargs: { fields: ['contact_name'] } },
       {
@@ -161,8 +162,7 @@ describe('CRM read results — unset values (E2E B7)', () => {
         entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER,
       },
     );
-    assert.equal(outcome.ok, true);
-    if (outcome.ok) assert.deepEqual(outcome.result, [LEAD_ROW]);
+    assert.equal(outcome.ok, false);
   });
 
   it('does not read field types for an empty result, search_count or fields_get', async () => {
@@ -176,7 +176,9 @@ describe('CRM read results — unset values (E2E B7)', () => {
         { scope: 'crm', model: 'crm.lead', method, positionalArgs: [[]], kwargs: {} },
         { client: stubClient(() => result, calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
-      assert.deepEqual(calls.map((c) => c.method), [method], method);
+      // At most one schema read: the path check, never the field types.
+      assert.deepEqual(calls.filter((c) => c.method !== 'fields_get').map((c) => c.method), [method], method);
+      assert.ok(calls.filter((c) => c.method === 'fields_get').length <= 1, method);
     }
   });
 
@@ -232,7 +234,7 @@ describe('Accounting and HR read results stay as Odoo sends them (B7 regression)
     ['accounting', 'account.move', { id: 9, partner_id: false, narration: '<p>Text</p>', payment_state: false }],
     ['hr', 'hr.employee', { id: 3, name: 'Jane', parent_id: false, work_email: false }],
   ] as Array<['accounting' | 'hr', string, Record<string, unknown>]>) {
-    it(`${scope} ${model}: false and HTML untouched, no fields_get`, async () => {
+    it(`${scope} ${model}: false and HTML untouched, the schema read only for the path check`, async () => {
       const calls: Call[] = [];
       const outcome = await executeOdoo(
         { scope, model, method: 'search_read', positionalArgs: [[]], kwargs: { fields: Object.keys(row) } },
@@ -240,7 +242,7 @@ describe('Accounting and HR read results stay as Odoo sends them (B7 regression)
       );
       assert.equal(outcome.ok, true);
       if (outcome.ok) assert.deepEqual(outcome.result, [row]);
-      assert.deepEqual(calls.map((c) => c.method), ['search_read']);
+      assert.deepEqual(calls.filter((c) => c.method !== 'fields_get').map((c) => c.method), ['search_read']);
     });
   }
 });

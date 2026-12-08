@@ -8,11 +8,14 @@ import { EntityRefBus } from '@idaria/plugin-api';
 import { executeOdoo, type OdooClient } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
 import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
+import { schemaAnswer } from './support/schema.js';
 
 function recording(): { client: OdooClient; sent: unknown[] } {
   const sent: unknown[] = [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const client = { execute: async (req: unknown) => (sent.push(req), []) } as any as OdooClient;
+  const client = {
+    execute: async (req: { method: string }) => (sent.push(req), schemaAnswer(req.method, [])),
+  } as any as OdooClient;
   return { client, sent };
 }
 

@@ -20,6 +20,7 @@ import {
   type OdooClient,
 } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
+import { schemaAnswer } from './support/schema.js';
 
 interface Sent {
   model: string;
@@ -36,7 +37,7 @@ function fakeOdoo(answer: (req: Sent) => unknown, serverVersion = '17.0'): { cli
   const client = {
     execute: async (req: Sent) => {
       sent.push(req);
-      return answer(req);
+      return schemaAnswer(req.method, answer(req));
     },
     version: async () => ({ server_version: serverVersion }),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -268,12 +269,14 @@ const SCHEMA: Record<string, Record<string, { type: string; relation?: string }>
     invoice_ids: { type: 'one2many', relation: 'account.move' },
     country_id: { type: 'many2one', relation: 'res.country' },
     state_id: { type: 'many2one', relation: 'res.country.state' },
+    bank_ids: { type: 'one2many', relation: 'res.partner.bank' },
   },
   'res.country': { code: { type: 'char' } },
   'res.country.state': { code: { type: 'char' } },
   'account.move': {
     name: { type: 'char' },
     move_type: { type: 'selection' },
+    partner_bank_id: { type: 'many2one', relation: 'res.partner.bank' },
     line_ids: { type: 'one2many', relation: 'account.move.line' },
     partner_id: { type: 'many2one', relation: 'res.partner' },
     journal_id: { type: 'many2one', relation: 'account.journal' },
@@ -399,13 +402,35 @@ describe('the accounting scope with the filter', () => {
     }
   });
 
+  it('refuses a relation into a closed model at the end of a path, and keeps only its id in results', async () => {
+    const { client, sent } = scopeOdoo();
+    for (const [method, positionalArgs, kwargs] of [
+      ['search_count', [[['partner_bank_id', '=like', 'DE89%']]], {}],
+      ['search_count', [[['partner_bank_id', '=', 3]]], {}],
+      ['search_read', [[]], { fields: ['name', 'partner_bank_id'] }],
+      ['read_group', [[], ['__count'], ['partner_bank_id']], {}],
+      ['search_read', [[]], { fields: ['name'], order: 'partner_bank_id' }],
+    ] as const) {
+      const outcome = await read(client, 'account.move', method, [...positionalArgs], { ...kwargs });
+      assert.equal(outcome.ok, false, `${method} ${JSON.stringify(positionalArgs)} ${JSON.stringify(kwargs)}`);
+    }
+    const partner = await read(client, 'res.partner', 'search_count', [[['bank_ids', '=like', 'DE89%']]]);
+    assert.equal(partner.ok, false);
+    assert.deepEqual(records(sent), []);
+    const full = fakeOdoo((req) =>
+      req.method === 'fields_get' ? (SCHEMA[req.model] ?? {}) : [{ id: 1, name: 'INV/1', partner_bank_id: [3, 'DE89 3704 0044 0532 0130 00'] }],
+    );
+    const outcome = await read(full.client, 'account.move', 'search_read', [[]]);
+    if (outcome.ok) assert.deepEqual(outcome.result, [{ id: 1, name: 'INV/1', partner_bank_id: 3 }]);
+  });
+
   it('leaves the HR and CRM scopes alone', async () => {
     let asked = 0;
     const counting: AccountingFilter = { pinsFor: async () => { asked += 1; return [['id', 'not in', [1]]]; } };
     const { client, sent } = fakeOdoo(() => []);
     await executeOdoo({ scope: 'crm', model: 'res.partner', method: 'search_read', positionalArgs: [[]], kwargs: { fields: ['name'] } }, { client, entityRefBus: newBus(), accountingFilter: counting });
     assert.equal(asked, 0);
-    assert.deepEqual(sent[0]?.positionalArgs, [[]]);
+    assert.deepEqual(records(sent)[0]?.positionalArgs, [[]]);
   });
 });
 

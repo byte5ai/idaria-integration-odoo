@@ -183,14 +183,20 @@ describe('CRM scope — no way past a user name through a relation', () => {
     });
   }
 
-  it('allows user_id.name and plain user_id', async () => {
-    for (const field of ['user_id.name', 'user_id.display_name', 'user_id']) {
+  it('allows user_id.name and plain user_id by id, not a text on user_id (it would search logins)', async () => {
+    for (const [field, value] of [['user_id.name', 'x'], ['user_id.display_name', 'x'], ['user_id', 7], ['user_id', false], ['user_id', [7, 8]]] as const) {
       const outcome = await executeOdoo(
-        { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', 'x']]], kwargs: {} },
+        { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', value]]], kwargs: {} },
         { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
-      assert.equal(outcome.ok, true, field);
+      assert.equal(outcome.ok, true, `${field} ${JSON.stringify(value)}`);
     }
+    const text = await executeOdoo(
+      { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[['user_id', '=like', 'adm%']]], kwargs: {} },
+      { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
+    );
+    assert.equal(text.ok, false);
+    if (!text.ok) assert.equal(text.error.kind, 'domain_not_allowed');
   });
 
   it('the CRM user rule is the CRM scope\'s; accounting follows a path by its target model (ADR 0424)', async () => {
@@ -260,7 +266,19 @@ describe('CRM scope — the same request shape as the accounting scope', () => {
       assert.equal(outcome.ok, false, JSON.stringify(req));
       if (!outcome.ok) assert.equal(outcome.error.kind, 'field_not_allowed', JSON.stringify(req));
     }
+    // A relation at the end of a path: a closed model never, a name-only one by id only.
+    for (const req of [
+      crm('crm.lead', 'search_count', [[['partner_id.bank_ids', '=like', 'DE89%']]]),
+      crm('res.partner', 'search_count', [[['bank_ids', '=like', 'DE89%']]]),
+      crm('res.partner', 'search_read', [[]], { fields: ['name', 'bank_ids'] }),
+      crm('crm.lead', 'search_count', [[['team_id.member_ids', 'ilike', 'adm']]]),
+    ]) {
+      const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      assert.equal(outcome.ok, false, JSON.stringify(req));
+    }
     const passed = [
+      crm('crm.lead', 'search_count', [[['team_id.member_ids', 'in', [7]]]]),
+      crm('crm.lead', 'search_count', [[['partner_id', 'ilike', 'Azure']]]),
       crm('crm.lead', 'search_count', [[['team_id.member_ids.name', 'ilike', 'Erika']]]),
       crm('crm.lead', 'search_count', [[['partner_id.email', '=ilike', '%@example.com']]]),
       crm('crm.lead', 'search_count', [[['partner_id.country_id.name', '=', 'Deutschland'], ['stage_id.is_won', '=', false]]]),

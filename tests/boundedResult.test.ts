@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { EntityRefBus } from '@idaria/plugin-api';
 import { boundedResultJson, createOdooExecuteTool } from '@idaria/integration-odoo';
 import type { OdooClient } from '@idaria/integration-odoo';
+import { schemaAnswer } from './support/schema.js';
 
 // A shortened odoo_execute result must stay valid JSON of the same shape, so
 // the declared piiFields paths still resolve (it used to be cut mid-string).
@@ -43,7 +44,7 @@ describe('boundedResultJson', () => {
 describe('odoo_execute with a huge result', () => {
   it('answers valid JSON whose rows still carry partner_id tuples', async () => {
     const rows = Array.from({ length: 3_000 }, (_, i) => ({ id: i, name: `Lead ${String(i)}`, partner_id: [i, 'ACME GmbH'] }));
-    const client = { execute: async () => rows } as unknown as OdooClient;
+    const client = { execute: async ({ method }: { method: string }) => schemaAnswer(method, rows) } as unknown as OdooClient;
     const tool = createOdooExecuteTool('crm', { client, entityRefBus: new EntityRefBus() });
     const out = await tool.handle({ model: 'crm.lead', method: 'search_read', positional_args: [[]], kwargs: { fields: ['name', 'partner_id'] } });
     const parsed = JSON.parse(out) as Array<Record<string, unknown>>;

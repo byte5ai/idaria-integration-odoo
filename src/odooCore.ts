@@ -3,7 +3,16 @@ import type { EntityRefBus } from './kernel-types.js';
 import { extractOdooEntityRefs } from './odooEntityExtractor.js';
 import { isCacheable, type OdooResponseCache } from './odooResponseCache.js';
 import { EXCLUDING_MODELS, type AccountingFilter, type PinTerm } from './accountingExclusions.js';
-import { isToMany, refusedKwargs, refusedPath, type FieldsOf, type PathStep, type PathStepInput } from './requestPolicy.js';
+import {
+  checkPaths,
+  isRecordIdValue,
+  isToMany,
+  refusedKwargs,
+  withoutClosedLabels,
+  type FieldsOf,
+  type PathStep,
+  type PathStepInput,
+} from './requestPolicy.js';
 import {
   MAIL_MESSAGE_ALLOWED_FIELDS,
   MAIL_MESSAGE_MODEL,
@@ -218,6 +227,11 @@ export const HR_RED_LINE_FIELDS = new Set<string>([
   // badge barcode are credentials, digits only, so no detector catches them.
   'pin',
   'barcode',
+  // Identity documents and permits (Odoo 17+: document copies as binaries).
+  'id_card',
+  'driving_license',
+  'has_work_permit',
+  'visa_no',
 ]);
 
 export const HR_CONTRACT_BLOCKED_ALWAYS = new Set<string>([
@@ -278,13 +292,13 @@ export async function executeOdoo(
   // (allow-listed operators, plain domains, exact field forms); its paths
   // follow the target model: users by name only, other models only to who
   // the record is.
-  let crmPaths: readonly string[] = [];
+  let crmShape: Extract<RequestShape, { paths: string[] }> | undefined;
   if (args.scope === 'crm' && args.method !== 'fields_get') {
     const shape = requestShape(args);
     if ('refusal' in shape) return { ok: false, error: shape.refusal };
     const field = refusedCrmUserPath(shape.paths);
     if (field !== undefined) return { ok: false, error: { kind: 'field_not_allowed', model: args.model, field } };
-    crmPaths = shape.paths;
+    crmShape = shape;
   }
   if (args.scope === 'hr') {
     const violation = findRedLineFieldViolation(args.model, args.kwargs);
@@ -297,10 +311,12 @@ export async function executeOdoo(
     if (args.method !== 'fields_get') {
       const shape = requestShape(args);
       if ('refusal' in shape) return { ok: false, error: shape.refusal };
-      const redLine = await refusedPath(args.model, shape.paths, fieldsOf, () => 'on', isRedLineInRequest);
-      if (redLine !== undefined) return { ok: false, error: { kind: 'hr_red_line_field', field: redLine } };
-      const field = await refusedPath(args.model, shape.paths, fieldsOf, hrStep);
-      if (field !== undefined) return { ok: false, error: { kind: 'field_not_allowed', model: args.model, field } };
+      // Without `fields`, Odoo 16 `read_group` aggregates every numeric field.
+      if (args.method === 'read_group' && !namesFields(args)) {
+        return { ok: false, error: { kind: 'domain_not_allowed', model: args.model, reason: 'read_group needs `fields`: name the aggregates' } };
+      }
+      const refusal = await refusedRequestPaths(args, shape, fieldsOf, hrStep, isRedLineInRequest);
+      if (refusal !== undefined) return { ok: false, error: refusal };
     }
   }
   if (args.model === 'res.users') {
@@ -311,10 +327,12 @@ export async function executeOdoo(
     const refusal = checkMailMessageRequest(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
-  // After the model's own rules, which need no schema: the CRM paths by target model.
-  if (crmPaths.length > 0) {
-    const field = await refusedPath(args.model, crmPaths, fieldsOf, crmStep);
-    if (field !== undefined) return { ok: false, error: { kind: 'field_not_allowed', model: args.model, field } };
+  // After the model's own rules, which need no schema: the CRM paths by
+  // target model. `res.users` and `mail.message` have field allow-lists of
+  // their own that name no relation into a closed model.
+  if (crmShape !== undefined && !OWN_FIELD_RULES.has(args.model)) {
+    const refusal = await refusedRequestPaths(args, crmShape, fieldsOf, crmStep);
+    if (refusal !== undefined) return { ok: false, error: refusal };
   }
   let filteredGroups = false;
   if (args.scope === 'accounting' && args.method !== 'fields_get') {
@@ -347,6 +365,10 @@ export async function executeOdoo(
   }
   if (args.model === 'res.users' && args.method !== 'fields_get') {
     result = keepFields(result, RES_USERS_ALLOWED_FIELDS);
+  }
+  // A many2one into a closed model (bank account, message …) keeps its id only.
+  if ((args.method === 'read' || args.method === 'search_read') && !OWN_FIELD_RULES.has(args.model)) {
+    result = withoutClosedLabels(result, await fieldsOf(args.model));
   }
   if (noteFilter !== undefined) {
     result = noteFilter(result);
@@ -712,7 +734,15 @@ const GROUPBY_RE = new RegExp(`^(${PATH})(?::${IDENT})?$`);
 /** One part of an `order`: `date desc`, `name asc nulls last`. */
 const ORDER_PART_RE = new RegExp(`^\\s*(${PATH})(?:\\s+(?:asc|desc))?(?:\\s+nulls\\s+(?:first|last))?\\s*$`, 'i');
 
-type RequestShape = { readonly paths: string[] } | { readonly refusal: OdooCoreError };
+/** A domain condition by its path and value. */
+interface DomainLeaf {
+  readonly path: string;
+  readonly value: unknown;
+}
+
+type RequestShape =
+  | { readonly paths: string[]; readonly leaves: readonly DomainLeaf[] }
+  | { readonly refusal: OdooCoreError };
 
 /** Why a domain is not one the accounting scope reads, or `undefined`. */
 function refusedDomain(domain: unknown): string | undefined {
@@ -758,10 +788,15 @@ const POSITIONAL = {
 function requestShape(args: OdooExecuteArgs): RequestShape {
   const refuse = (reason: string): RequestShape => ({ refusal: { kind: 'domain_not_allowed', model: args.model, reason } });
   const paths: string[] = [];
+  const leaves: DomainLeaf[] = [];
   for (const domain of domainsOf(args)) {
     const reason = refusedDomain(domain);
     if (reason !== undefined) return refuse(reason);
-    for (const term of domain as unknown[]) if (Array.isArray(term)) paths.push(term[0] as string);
+    for (const term of domain as unknown[]) {
+      if (!Array.isArray(term)) continue;
+      paths.push(term[0] as string);
+      leaves.push({ path: term[0] as string, value: term[2] });
+    }
   }
   const slots: { fields?: number; groupby?: number; order?: number } = POSITIONAL[args.method as keyof typeof POSITIONAL] ?? {};
   const at = (slot: number | undefined): unknown[] => (slot !== undefined && args.positionalArgs.length > slot ? [args.positionalArgs[slot]] : []);
@@ -794,7 +829,7 @@ function requestShape(args: OdooExecuteArgs): RequestShape {
       paths.push(match[1] ?? part);
     }
   }
-  return { paths };
+  return { paths, leaves };
 }
 
 /**
@@ -889,8 +924,49 @@ const FILTERED_X2MANY_KEEP: ReadonlySet<string> = new Set(['account.move.line_id
 async function refusedAccountingPath(args: OdooExecuteArgs, fieldsOf: FieldsOf): Promise<OdooCoreError | undefined> {
   const shape = requestShape(args);
   if ('refusal' in shape) return shape.refusal;
-  const field = await refusedPath(args.model, shape.paths, fieldsOf, accountingStep, (_owner, segment) => isPersonnelField(segment));
-  return field === undefined ? undefined : { kind: 'field_not_allowed', model: args.model, field };
+  return refusedRequestPaths(args, shape, fieldsOf, accountingStep, (_owner, segment) => isPersonnelField(segment), 'field_not_allowed');
+}
+
+/**
+ * The paths of a request against the scope's steps: the first refused path
+ * (a field refused by `segment` counts as a red line in the HR scope), or a
+ * domain condition on a relation the scope names only by who the record is
+ * whose value is not record ids (a text there searches the target model by
+ * its own rules).
+ */
+async function refusedRequestPaths(
+  args: OdooExecuteArgs,
+  shape: Extract<RequestShape, { paths: string[] }>,
+  fieldsOf: FieldsOf,
+  step: (input: PathStepInput) => PathStep,
+  segment?: (owner: string, field: string) => boolean,
+  fieldRefusal: 'hr_red_line_field' | 'field_not_allowed' = args.scope === 'hr' ? 'hr_red_line_field' : 'field_not_allowed',
+): Promise<OdooCoreError | undefined> {
+  const verdict = await checkPaths(args.model, shape.paths, fieldsOf, step, segment);
+  if (verdict.refused !== undefined) {
+    const { path, by } = verdict.refused;
+    return by === 'field' && fieldRefusal === 'hr_red_line_field'
+      ? { kind: 'hr_red_line_field', field: path }
+      : { kind: 'field_not_allowed', model: args.model, field: path };
+  }
+  for (const leaf of shape.leaves) {
+    if (verdict.endsOnRelation.get(leaf.path) === 'who' && !isRecordIdValue(leaf.value)) {
+      return {
+        kind: 'domain_not_allowed',
+        model: args.model,
+        reason: `'${leaf.path}' takes record ids here; filter on '${leaf.path}.name' to match a name`,
+      };
+    }
+  }
+  return undefined;
+}
+
+/** Models whose own field allow-list decides what a request names and a result holds. */
+const OWN_FIELD_RULES: ReadonlySet<string> = new Set(['res.users', 'mail.message']);
+
+/** Whether a request names its `fields` (keyword or positional), non-empty. */
+function namesFields(args: OdooExecuteArgs): boolean {
+  return [args.kwargs['fields'], args.positionalArgs[1]].some((list) => Array.isArray(list) && list.length > 0);
 }
 
 /**

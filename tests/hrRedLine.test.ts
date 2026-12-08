@@ -38,7 +38,7 @@ const HR_SCHEMA: Record<string, Record<string, { type: string; relation?: string
   },
   'hr.leave': { employee_id: { type: 'many2one', relation: 'hr.employee' } },
   'hr.applicant': { name: { type: 'char' } },
-  'hr.department': { name: { type: 'char' } },
+  'hr.department': { name: { type: 'char' }, parent_id: { type: 'many2one', relation: 'hr.department' } },
   'res.partner': { name: { type: 'char' }, street: { type: 'char' }, bank_ids: { type: 'one2many', relation: 'res.partner.bank' } },
   'res.users': { name: { type: 'char' }, partner_id: { type: 'many2one', relation: 'res.partner' } },
 };
@@ -121,6 +121,54 @@ describe('HR red line on every path of a request', () => {
       if (!outcome.ok) assert.ok(['field_not_allowed', 'hr_red_line_field'].includes(outcome.error.kind), JSON.stringify(req));
       assert.deepEqual(records(sent), [], JSON.stringify(req));
     }
+  });
+
+  it('refuses a text on a relation the HR scope names only by who it is, a closed relation at the end, and long paths', async () => {
+    const refused = [
+      hr('hr.employee', 'search_count', [[['address_home_id', '=ilike', '%@example.com']]]),
+      hr('hr.employee', 'search_count', [[['user_id', '=like', 'adm%']]]),
+      hr('hr.employee', 'search_read', [[]], { fields: ['name', 'bank_account_id'] }),
+      hr('hr.employee', 'search_read', [[]], { fields: ['name', 'slip_ids'] }),
+      hr('hr.leave', 'search_count', [[['employee_id.department_id.parent_id.parent_id.parent_id.parent_id.name', '=', 'x']]]),
+    ];
+    for (const req of refused) {
+      const { client, sent } = recording();
+      const outcome = await executeOdoo(req, deps(client));
+      assert.equal(outcome.ok, false, JSON.stringify(req));
+      assert.deepEqual(records(sent), [], JSON.stringify(req));
+    }
+    for (const req of [
+      hr('hr.employee', 'search_count', [[['address_home_id', '=', 5]]]),
+      hr('hr.employee', 'search_count', [[['department_id', 'ilike', 'Vertrieb']]]),
+    ]) {
+      const { client } = recording();
+      assert.equal((await executeOdoo(req, deps(client))).ok, true, JSON.stringify(req));
+    }
+  });
+
+  it('refuses read_group without fields (Odoo 16 would aggregate every numeric field)', async () => {
+    for (const req of [
+      hr('hr.contract', 'read_group', [[], [], ['employee_id']]),
+      hr('hr.contract', 'read_group', [], { domain: [], groupby: ['employee_id'] }),
+      hr('hr.applicant', 'read_group', [[], [], ['job_id']]),
+    ]) {
+      const { client, sent } = recording();
+      const outcome = await executeOdoo(req, deps(client));
+      assert.equal(outcome.ok, false, JSON.stringify(req));
+      assert.deepEqual(records(sent), []);
+    }
+  });
+
+  it('treats identity documents and permits as red lines', async () => {
+    for (const field of ['id_card', 'driving_license', 'has_work_permit', 'visa_no']) {
+      const { client } = recording();
+      const outcome = await executeOdoo(hr('hr.employee', 'search_read', [[]], { fields: ['name', field] }), deps(client));
+      assert.equal(outcome.ok, false, field);
+      if (!outcome.ok) assert.equal(outcome.error.kind, 'hr_red_line_field', field);
+    }
+    const { client } = recording([{ id: 1, name: 'Erika Musterfrau', id_card: 'base64', visa_no: 'X', job_title: 'Dev' }]);
+    const outcome = await executeOdoo(hr('hr.employee', 'read', [[1]], {}), deps(client));
+    if (outcome.ok) assert.deepEqual(outcome.result, [{ id: 1, name: 'Erika Musterfrau', job_title: 'Dev' }]);
   });
 
   it('keeps only the frame of a contract in results', async () => {

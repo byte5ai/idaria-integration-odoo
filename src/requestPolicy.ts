@@ -83,44 +83,108 @@ export interface PathStepInput {
 /** The fields of a model as `fields_get` answers (with `relation` and `type`), or `undefined`. */
 export type FieldsOf = (model: string) => Promise<Record<string, unknown> | undefined>;
 
+/** The longest field path a request may name. */
+export const MAX_PATH_SEGMENTS = 6;
+
+/** How the paths of a request fare. */
+export interface PathVerdict {
+  /** The first refused path; `by: 'field'` when a field itself is refused (a red line). */
+  readonly refused?: { readonly path: string; readonly by: 'field' | 'relation' };
+  /** Paths that end on a relation, with what the scope allows there. */
+  readonly endsOnRelation: ReadonlyMap<string, PathStep>;
+}
+
+function relationOf(definition: unknown): { readonly relation?: string; readonly type?: string } {
+  if (typeof definition !== 'object' || definition === null) return {};
+  const info = definition as Record<string, unknown>;
+  return {
+    ...(typeof info['relation'] === 'string' ? { relation: info['relation'] } : {}),
+    ...(typeof info['type'] === 'string' ? { type: info['type'] } : {}),
+  };
+}
+
 /**
- * The first path the scope refuses, or `undefined`. `step` decides each
- * relation; `segment` may refuse any field by the model it belongs to (red
- * lines). A relation `fields_get` does not know refuses the path.
+ * Follows each path through the models its relations point to. `step`
+ * decides each relation, the last one included; `segment` may refuse any
+ * field by the model it belongs to (red lines). A relation `fields_get` does
+ * not know, a model whose fields cannot be read, a closed model and a path
+ * longer than {@link MAX_PATH_SEGMENTS} refuse the path.
  */
-export async function refusedPath(
+export async function checkPaths(
   root: string,
   paths: readonly string[],
   fieldsOf: FieldsOf,
   step: (input: PathStepInput) => PathStep,
   segment?: (owner: string, field: string) => boolean,
-): Promise<string | undefined> {
+): Promise<PathVerdict> {
+  const endsOnRelation = new Map<string, PathStep>();
+  const refuse = (path: string, by: 'field' | 'relation'): PathVerdict => ({ refused: { path, by }, endsOnRelation });
   for (const raw of paths) {
     const segments = raw.split('.');
+    if (segments.length > MAX_PATH_SEGMENTS) return refuse(raw, 'relation');
     let model = root;
     const trail: string[] = [root];
     for (let index = 0; index < segments.length; index += 1) {
       const field = segments[index] ?? '';
-      if (segment?.(model, field) === true) return raw;
-      if (index === segments.length - 1) break;
-      const definition = (await fieldsOf(model))?.[field];
-      const info = typeof definition === 'object' && definition !== null ? (definition as Record<string, unknown>) : undefined;
-      const relation = typeof info?.['relation'] === 'string' ? info['relation'] : undefined;
-      if (relation === undefined) return raw;
-      const type = typeof info?.['type'] === 'string' ? info['type'] : undefined;
-      if (isClosedInPaths(relation)) return raw;
+      if (segment?.(model, field) === true) return refuse(raw, 'field');
+      const last = index === segments.length - 1;
+      const fields = await fieldsOf(model);
+      if (fields === undefined) return refuse(raw, 'relation');
+      const { relation, type } = relationOf(fields[field]);
+      if (relation === undefined) {
+        // A plain field ends the path; any other step needs a relation.
+        if (last) break;
+        return refuse(raw, 'relation');
+      }
+      if (isClosedInPaths(relation)) return refuse(raw, 'relation');
       const decision = step({ from: model, index, trail: [...trail], field, relation, type });
-      if (decision === 'refuse') return raw;
+      if (decision === 'refuse') return refuse(raw, 'relation');
+      if (last) {
+        endsOnRelation.set(raw, decision);
+        break;
+      }
       if (decision === 'who') {
         const rest = segments.slice(index + 1);
         if (rest.length === 1 && WHO_IT_IS.has(rest[0] ?? '')) break;
-        return raw;
+        return refuse(raw, 'relation');
       }
       model = relation;
       trail.push(relation);
     }
   }
-  return undefined;
+  return { endsOnRelation };
+}
+
+/** Whether a condition value names records only by id (or none, or all). */
+export function isRecordIdValue(value: unknown): boolean {
+  const isId = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v);
+  if (typeof value === 'boolean' || isId(value)) return true;
+  return Array.isArray(value) && value.every(isId);
+}
+
+/**
+ * A read result without the labels of relations into closed models: a
+ * many2one there keeps its id only.
+ */
+export function withoutClosedLabels(result: unknown, fields: Record<string, unknown> | undefined): unknown {
+  if (!Array.isArray(result) || fields === undefined) return result;
+  const closed = new Set(
+    Object.entries(fields)
+      .filter(([, definition]) => {
+        const { relation } = relationOf(definition);
+        return relation !== undefined && isClosedInPaths(relation);
+      })
+      .map(([name]) => name),
+  );
+  if (closed.size === 0) return result;
+  return result.map((row) => {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) return row;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+      out[key] = closed.has(key) && Array.isArray(value) && value.length === 2 && typeof value[1] === 'string' ? value[0] : value;
+    }
+    return out;
+  });
 }
 
 export function isToMany(type: string | undefined): boolean {

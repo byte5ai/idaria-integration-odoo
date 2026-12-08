@@ -114,7 +114,7 @@ describe('odoo.client for any other consumer', () => {
     const { client, sent } = recordingClient();
     await forOther(client).execute(request('account.move'));
     await forOther(client).execute(request('res.partner'));
-    assert.deepEqual(sent.map((s) => s.model), ['account.move', 'res.partner']);
+    assert.deepEqual(recordCalls(sent).map((s) => s.model), ['account.move', 'res.partner']);
   });
 
   it('refuses HR records before any request', async () => {
@@ -250,13 +250,13 @@ describe('odoo.client for any other consumer', () => {
     assert.equal(reads, 1);
     const withToJson = { ...request('account.move'), toJSON: () => request('hr.employee') };
     await forOther(client).execute(withToJson);
-    assert.deepEqual(sent.map((r) => r.model), ['account.move', 'account.move']);
+    assert.deepEqual(recordCalls(sent).map((r) => r.model), ['account.move', 'account.move']);
     // A function in the arguments cannot be copied: refused.
     const withFunction = request('account.move', 'search_read', { fields: ['name'], context: { f: () => 1 } });
     await assert.rejects(forOther(client).execute(withFunction), OdooRequestNotAllowedError);
     // A request that is no plain object: refused.
     await assert.rejects(forOther(client).execute(Object.create({ model: 'account.move' })), OdooRequestNotAllowedError);
-    assert.equal(sent.length, 2);
+    assert.equal(recordCalls(sent).length, 2);
   });
 });
 
