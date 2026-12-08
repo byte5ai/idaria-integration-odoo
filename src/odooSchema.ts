@@ -11,7 +11,14 @@
  * read, no value crosses this service.
  */
 
-import { ALLOWED_MODELS, executeOdoo, scopeForModel, type OdooScope } from './odooCore.js';
+import {
+  ALLOWED_MODELS,
+  executeOdoo,
+  MAIN_CONNECTION_SCOPES,
+  SCOPE_ORDER,
+  scopeForModel,
+  type OdooScope,
+} from './odooCore.js';
 import type { OdooReadToolDeps } from './odooReadTools.js';
 
 export const ODOO_SCHEMA_SERVICE_NAME = 'odoo.schema';
@@ -88,20 +95,40 @@ export function parseFieldsGet(raw: unknown): OdooSchemaField[] {
   return fields.sort((x, y) => x.name.localeCompare(y.name));
 }
 
+/**
+ * `crm` is the read path of the second (CRM) connection (ADR 0421 §6): its
+ * models are listed, and described over that connection, only when it is
+ * configured. A model in several scopes (`res.partner`: accounting and crm)
+ * is listed once, under its primary scope (`scopeForModel`), and described
+ * over that scope's connection.
+ */
 export function createOdooSchemaService(
-  deps: OdooReadToolDeps & { readonly genericReadEnabled: boolean },
+  deps: OdooReadToolDeps & {
+    readonly genericReadEnabled: boolean;
+    /** The CRM connection's read deps; absent ⇒ no `crm` models. */
+    readonly crm?: OdooReadToolDeps;
+  },
 ): OdooSchemaService {
-  const tools: readonly string[] = deps.genericReadEnabled
+  const mainTools: readonly string[] = deps.genericReadEnabled
     ? [ODOO_EXECUTE_TOOL_NAME, ODOO_QUERY_TOOL_NAME]
     : [ODOO_EXECUTE_TOOL_NAME];
-  const models: readonly OdooSchemaModel[] = (Object.keys(ALLOWED_MODELS) as OdooScope[])
-    .flatMap((scope) => [...ALLOWED_MODELS[scope]].map((model) => ({ model, scope, tools })))
+  const scopes: readonly OdooScope[] = deps.crm ? SCOPE_ORDER : MAIN_CONNECTION_SCOPES;
+  const depsFor = (scope: OdooScope): OdooReadToolDeps =>
+    scope === 'crm' && deps.crm ? deps.crm : deps;
+  const toolsFor = (scope: OdooScope): readonly string[] =>
+    MAIN_CONNECTION_SCOPES.includes(scope) ? mainTools : [ODOO_EXECUTE_TOOL_NAME];
+  const names = new Set(scopes.flatMap((scope) => [...ALLOWED_MODELS[scope]]));
+  const models: readonly OdooSchemaModel[] = [...names]
+    .map((model) => {
+      const scope = scopeForModel(model, scopes) as OdooScope;
+      return { model, scope, tools: toolsFor(scope) };
+    })
     .sort((x, y) => x.model.localeCompare(y.model));
 
   return {
     listModels: () => models,
     async describeModel(model) {
-      const scope = scopeForModel(model);
+      const scope = scopeForModel(model, scopes);
       if (scope === undefined) {
         throw new OdooSchemaError(`model_not_allowed — ${JSON.stringify(model)} is not in any read whitelist`);
       }
@@ -113,7 +140,7 @@ export function createOdooSchemaService(
           positionalArgs: [],
           kwargs: { attributes: [...FIELDS_GET_ATTRIBUTES] },
         },
-        deps,
+        depsFor(scope),
       );
       if (!outcome.ok) {
         // Unreachable for a whitelisted model and fields_get; kept exhaustive.

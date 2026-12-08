@@ -25,6 +25,7 @@ import {
   ALLOWED_METHODS,
   ALLOWED_MODELS,
   executeOdoo,
+  MAIN_CONNECTION_SCOPES,
   scopeForModel,
   type OdooScope,
 } from './odooCore.js';
@@ -46,7 +47,7 @@ export interface OdooReadToolDeps {
 // ---------------------------------------------------------------------------
 
 function allowedModelsLine(): string {
-  return (Object.keys(ALLOWED_MODELS) as OdooScope[])
+  return MAIN_CONNECTION_SCOPES
     .map((s) => `${s}: ${[...ALLOWED_MODELS[s]].sort().join(', ')}`)
     .join(' | ');
 }
@@ -81,6 +82,10 @@ async function runRead(
           return {
             ok: false,
             message: `Error: hr_red_line_field — field \`${outcome.error.field}\` is server-side blocked (wages, tax IDs, bank/private contact data). Not retrievable.`,
+          };        case 'field_not_allowed':
+          return {
+            ok: false,
+            message: `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here.`,
           };
       }
     }
@@ -161,7 +166,7 @@ export function createOdooQueryHandler(deps: OdooReadToolDeps) {
       return `Error: invalid odoo_query input — ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`;
     }
     const { model, domain, fields, limit, offset, order } = parsed.data;
-    const scope = scopeForModel(model);
+    const scope = scopeForModel(model, MAIN_CONNECTION_SCOPES);
     if (!scope) {
       return `Error: model_not_allowed — "${model}" is not in any read whitelist. Allowed — ${allowedModelsLine()}.`;
     }
@@ -226,7 +231,7 @@ export function createOdooDescribeHandler(deps: OdooReadToolDeps) {
     // No model → list the whitelist, no network call.
     if (!model) {
       return boundJson({
-        scopes: (Object.keys(ALLOWED_MODELS) as OdooScope[]).map((scope) => ({
+        scopes: MAIN_CONNECTION_SCOPES.map((scope) => ({
           scope,
           models: [...ALLOWED_MODELS[scope]].sort(),
         })),
@@ -234,7 +239,7 @@ export function createOdooDescribeHandler(deps: OdooReadToolDeps) {
       });
     }
 
-    const scope = scopeForModel(model);
+    const scope = scopeForModel(model, MAIN_CONNECTION_SCOPES);
     if (!scope) {
       return `Error: model_not_allowed — "${model}" is not in any read whitelist. Allowed — ${allowedModelsLine()}.`;
     }

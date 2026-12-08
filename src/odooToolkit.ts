@@ -3,6 +3,7 @@ import {
   ALLOWED_METHODS,
   ALLOWED_MODELS,
   executeOdoo,
+  RES_USERS_ALLOWED_FIELDS,
   type OdooScope,
 } from './odooCore.js';
 import type { OdooClient } from './odooClient.js';
@@ -53,6 +54,16 @@ function odooM2oPii(field: string): ToolPIIField {
   };
 }
 
+/**
+ * A scalar contact field (`email_from`, `phone` …). The value itself is the
+ * dedup key: the same address in two rows is one token, two addresses on one
+ * record stay two tokens (the record id would merge them).
+ */
+function odooScalarPii(field: string, type: NonNullable<ToolPIIField['type']>): ToolPIIField {
+  const path = '[].'.concat(field);
+  return { path, idPath: path, type };
+}
+
 const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
   hr: [
     odooM2oPii('employee_id'),
@@ -63,6 +74,18 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooM2oPii('partner_id'),
     odooM2oPii('user_id'),
     odooM2oPii('invoice_user_id'),
+  ],
+  // integration-odoo 0.9.0 — `crm.lead` is a person model in the kernel's
+  // catalogue (ADR 0091). E-mail and phone are always personal; stage,
+  // revenue and probability are left to the operator's `non_personal_fields`.
+  crm: [
+    odooM2oPii('partner_id'),
+    odooM2oPii('user_id'),
+    odooScalarPii('contact_name', 'PERSON'),
+    odooScalarPii('email_from', 'EMAIL'),
+    odooScalarPii('email', 'EMAIL'),
+    odooScalarPii('phone', 'PHONE'),
+    odooScalarPii('mobile', 'PHONE'),
   ],
 };
 
@@ -93,6 +116,9 @@ export function createOdooExecuteTool(
         'Returns the raw Odoo result as JSON (no "{result: …}" wrapper).',
         scope === 'hr'
           ? 'HR red-line fields (wages, tax IDs, bank details, private contact info, emergency contacts) are blocked server-side and will be rejected if requested or stripped from responses.'
+          : '',
+        scope === 'crm'
+          ? '`res.users` is readable for its name only: name `fields` from id, name, display_name; other fields, `read_group` and reads without `fields` are rejected. Opportunities are `crm.lead` records with `type = opportunity`.'
           : '',
       ]
         .filter((s) => s.length > 0)
@@ -146,6 +172,8 @@ export function createOdooExecuteTool(
               return `Error: model_not_allowed — ${outcome.error.model} is not in the ${scope} whitelist (${allowedModels}).`;
             case 'hr_red_line_field':
               return `Error: hr_red_line_field — field \`${outcome.error.field}\` ist server-side gesperrt. Nicht abrufbar.`;
+            case 'field_not_allowed':
+              return `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here. Allowed: ${[...RES_USERS_ALLOWED_FIELDS].join(', ')}.`;
           }
         }
         const json = JSON.stringify(outcome.result);

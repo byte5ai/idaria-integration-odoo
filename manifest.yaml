@@ -3,10 +3,10 @@ schema_version: "1"
 identity:
   id: "@idaria/integration-odoo"
   name: "Odoo Connector"
-  version: "0.8.0"
+  version: "0.9.0"
   kind: "integration"
   domain: "odoo"
-  description: "Gemeinsamer Odoo-JSON-RPC-Layer (read-only) für alle Odoo-Konsumenten + Handelsregister-Enrichment (OpenRegister / NorthData). Publishes kernel-Services 'odoo.client' (OdooClient), 'odoo.cache' (OdooResponseCache), 'odoo.schema' (OdooSchemaService: whitelisted models + fields_get incl. relation), 'odoo.enrich' (CompanyEnrichmentProvider) + per-Scope Agent-Toolkits 'odoo.agentToolkit.{accounting,hr}' (query_graph + odoo_execute); contributes den native `odoo_version`-Tool und — optional via odoo_generic_read_enabled — die generischen Read-Tools `odoo_query` / `odoo_describe` sowie `enrich_company` via ctx.tools.register."
+  description: "Gemeinsamer Odoo-JSON-RPC-Layer (read-only) für alle Odoo-Konsumenten + Handelsregister-Enrichment (OpenRegister / NorthData). Publishes kernel-Services 'odoo.client' (OdooClient), 'odoo.cache' (OdooResponseCache), 'odoo.schema' (OdooSchemaService: whitelisted models + fields_get incl. relation), 'odoo.enrich' (CompanyEnrichmentProvider) + per-Scope Agent-Toolkits 'odoo.agentToolkit.{accounting,hr}' (query_graph + odoo_execute) und — nur mit der optionalen zweiten CRM-Verbindung — 'odoo.agentToolkit.crm' (odoo_execute im CRM-Scope + CRM-Schreibweg nach ADR 0421: Vorschau-Entwurf, Bestätigung der fragenden Person, nur crm.lead-Anlage und interne Log-Notiz, Default aus); contributes den native `odoo_version`-Tool und — optional via odoo_generic_read_enabled — die generischen Read-Tools `odoo_query` / `odoo_describe` sowie `enrich_company` via ctx.tools.register."
   authors:
     - name: "byte5 GmbH"
       email: "info@idaria.ai"
@@ -42,6 +42,12 @@ requires:
   # dependency. This retires the `@idaria/integration-odoo` row in
   # `STANDALONE_LEGACY_SERVICE_GRANTS_2026_08_20`.
   - "entityRefBus@^1"
+
+# ADR 0421 — the CRM write tools read the turn id, the unattended mark and the
+# kernel-stated call context from the turn scope. Optional: without it the
+# plugin runs, and every CRM proposal and confirmation is refused.
+optional_requires:
+  - "turnContext@1"
 
 setup:
   guide:
@@ -126,6 +132,43 @@ setup:
       help: "Stillgelegt seit 0.7.0, ohne Wirkung; das Feld entfällt im nächsten Release (integration-odoo#16). Alle Odoo-Requests laufen über ctx.http mit TLS-Prüfung. Für ein Odoo mit privatem CA- oder selbstsigniertem Zertifikat: in der Operator-UI bei diesem Plugin unter Berechtigungen → „TLS-Vertrauen“ den Odoo-Host wählen und das CA-Zertifikat (PEM) hinterlegen (ADR 0395). Die Prüfung bleibt an; NODE_EXTRA_CA_CERTS für den ganzen Kernel ist dafür nicht mehr nötig."
       required: false
       default: false
+
+    # ------------------------------------------------------------------
+    # CRM connection (ADR 0421): second, optional Odoo connection for the
+    # CRM scope. Without it there are no CRM tools. Writes are off by
+    # default and need an explicit host allowlist.
+    # ------------------------------------------------------------------
+    - key: "odoo_crm_url"
+      type: "url"
+      label: "CRM: Odoo URL (optional)"
+      help: "Base-URL der Odoo-Instanz für den CRM-Scope (Vertriebs-Agent). Leer lassen: keine CRM-Tools. Kann dieselbe Instanz wie oben sein (anderer Nutzer) oder eine Test-Instanz."
+      required: false
+    - key: "odoo_crm_db"
+      type: "string"
+      label: "CRM: Datenbank-Name (optional)"
+      help: "Wie oben: leer = erste Datenbank, die die Instanz listet."
+      required: false
+    - key: "odoo_crm_login"
+      type: "string"
+      label: "CRM: API-Login"
+      help: "E-Mail eines eigenen technischen Odoo-Nutzers nur mit Vertriebsrechten (Vertrieb: Benutzer – Alle Dokumente), kein Admin, keine Buchhaltung, kein HR. In Odoo erscheinen Anlagen und Notizen unter diesem Nutzer."
+      required: false
+    - key: "odoo_crm_api_key"
+      type: "secret"
+      label: "CRM: API-Key"
+      help: "API-Key des CRM-Nutzers (Odoo → Profil → Accountsicherheit → New API Key)."
+      required: false
+    - key: "odoo_crm_writes_enabled"
+      type: "boolean"
+      label: "CRM: Schreiben erlauben"
+      help: "Erlaubt dem CRM-Agenten, nach Vorschau und Bestätigung der fragenden Person eine Chance (crm.lead) anzulegen oder eine interne Log-Notiz anzuhängen (ADR 0421). Nichts wird gelöscht, keine Mail an Kunden. Wirkt nur zusammen mit „CRM: Schreib-Hosts“, und der Tag „idaria“ muss in Odoo angelegt sein (CRM → Konfiguration → Tags); das Plugin legt ihn nicht an. Default aus."
+      required: false
+      default: false
+    - key: "odoo_crm_write_hosts"
+      type: "string"
+      label: "CRM: Schreib-Hosts"
+      help: "Hosts, auf die geschrieben werden darf, durch Komma getrennt: exakter Hostname oder IP, optional mit :port, keine Wildcards (z. B. odoo.example.com oder host.docker.internal:8069). Leer = kein Schreiben. Stehen nur lokale Hosts in der Liste (localhost, 127.x, ::1, host.docker.internal, Name ohne Punkt), gilt Testbetrieb: dann wird nicht geschrieben, wenn die CRM-URL auf denselben Host wie die Hauptverbindung zeigt."
+      required: false
 
     # ------------------------------------------------------------------
     # Generic read-only orchestrator tools (odoo_query / odoo_describe)
@@ -280,6 +323,7 @@ permissions:
       - "$config.odoo_url"                 # operator-entered Odoo host
       - "$config.openregister_base_url"   # default https://api.openregister.de
       - "$config.northdata_base_url"      # default https://www.northdata.com/_api
+      - "$config.odoo_crm_url"            # CRM connection (ADR 0421), optional
     # integration-odoo#16 / ADR 0395 — the plugin's ctx.http budget, shared by
     # every Odoo, OpenRegister and NorthData request (chat tools, consumer
     # plugins, entity sync, odoo.schema seeding). Without a declaration the
@@ -339,7 +383,7 @@ capabilities:
     description: "Read Odoo model field metadata (opt-in)."
     side_effects: "read"
   - id: "odoo_execute"
-    description: "Run a read-only Odoo execute_kw call (accounting/HR sub-agent toolkit; search/read methods only)."
+    description: "Run a read-only Odoo execute_kw call (accounting/HR/CRM agent toolkits; search/read methods only)."
     side_effects: "read"
   - id: "enrich_company"
     description: "Look up company registry data (OpenRegister / NorthData)."
@@ -361,6 +405,8 @@ provides:
   - "odoo.cache@1"
   - "odoo.agentToolkit.hr@1"
   - "odoo.agentToolkit.accounting@1"
+  # ADR 0421 — published only with the CRM connection configured.
+  - "odoo.agentToolkit.crm@1"
   - "odoo.enrich@1"
   # byte5ai/idaria#1630 follow-up — schema only (whitelisted models, the
   # tools that read them, fields_get incl. `relation`; red-line fields left

@@ -23,7 +23,8 @@ contributes the native `enrich_company` tool.
 | Caching | `odooResponseCache.ts` |
 | Entity sync | `odooEntitySync.ts`, `odooEntityExtractor.ts` |
 | Company enrichment | NorthData + OpenRegister clients, fact mappers, ingest pipelines, `enrich_company` tool |
-| Service surface | Publishes `odoo.client`, `odoo.cache`, `odoo.schema`, `odoo.enrich` to the service registry |
+| Service surface | Publishes `odoo.client`, `odoo.cache`, `odoo.schema`, `odoo.enrich`, `odoo.agentToolkit.{accounting,hr}` to the service registry |
+| CRM (0.9.0, ADR 0421) | Optional second connection for a sales-only Odoo user; `odoo.agentToolkit.crm` with CRM reads and, opt-in, the preview/confirm write path (`src/crm/`). See [`INTEGRATION.md`](INTEGRATION.md) |
 
 ### Network and TLS
 
