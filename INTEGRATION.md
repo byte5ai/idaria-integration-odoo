@@ -81,6 +81,32 @@ interface OdooCrmTool extends LocalSubAgentTool {
 No `query_graph` in this toolkit: the knowledge graph mirrors the main
 connection's database, which need not be the CRM's.
 
+**Read results of `odoo_execute` (CRM scope, E2E finding B7).** `search_read`
+and `read` results are made readable before they leave the plugin; accounting
+and HR results are not touched:
+
+| Odoo sends | The agent gets |
+|---|---|
+| `false` in a field that is not `boolean` (`contact_name: false`, `date_deadline: false`) | `null`; a `boolean` field keeps `false`, a field whose type is unknown keeps its value |
+| a many2one pair `partner_id: [14, "Azure Interior"]` | the name in the field's own column and the id in `<field>_id`: `partner_id: "Azure Interior"`, `partner_id_id: 14`; unset: `null` in both; a record that has a field `<field>_id` already keeps the pair |
+| an `html` field (`mail.message.body`, `crm.lead.description`) | plain text: paragraphs, block elements and `<br>` become line breaks, list items `- `, tags (script and style with their content) and comments removed, entities decoded. One linear scan, nothing fetched; broken HTML gives text |
+
+The types come from `fields_get` (once per model, in the response cache, the
+same cache line as `odoo.schema@1`); `mail.message` uses its fixed types,
+without a request. A failing `fields_get` leaves the values as Odoo sent them.
+Every column Odoo returned keeps its name and field, so `non_personal_fields`
+entries such as `odoo_crm_execute:crm.lead/stage_id` and
+`odoo_crm_execute:mail.message/body` still match. The declared many2one paths
+name the label column, with the id column as dedup key (`[].partner_id`,
+`[].partner_id_id`); in a domain or `fields` the agent names the field itself
+(`['partner_id', '=', 14]`), the `_id` column exists in results only. As a bare
+name a one-word value could pass the shield's classifier in clear where the
+pair was masked, so the person-bearing many2one fields of the CRM models are
+declared (`partner_id`, `user_id`, `commercial_partner_id`, `parent_id`,
+`default_user_id`, `partner_assigned_id`, `author_id`, `create_uid`,
+`write_uid`, `activity_user_id`), plus `referred` and `email_cc`. A table built from the result (`deliver_data`) shows
+names, not `[id, name]` pairs.
+
 **What is written (ADR 0421 §1).** W1: `crm.lead` `create` with
 `type = opportunity`, `user_id = false`, `tag_ids = [(6, 0, [<idaria tag>])]`,
 no `stage_id` (Odoo's first stage), then a log note "Angelegt durch idaria,
@@ -112,19 +138,26 @@ host must differ from the `odoo_url` host (loopback aliases such as `localhost`,
 the plugin was activated with. Requests use `redirect: 'manual'`; a redirect
 answer is a failed write. A sent request is never retried.
 
-**Results.** Flat JSON objects, because the privacy shield applies declared
-`piiFields` only to top-level columns and to the columns of one record array:
+**Results.** Flat JSON objects of **one row**, because the privacy shield
+applies declared `piiFields` only to top-level columns, and it expands an
+object with one record array into one row per record with every other column
+copied onto each (E2E finding B11: the new opportunity was repeated in every
+duplicate row). So there is no record array; the duplicates are one text line
+each. A many2one value is its name, with its id in `<column>_id`:
 
 | Tool | Columns |
 |---|---|
-| propose opportunity | `ok`, `status: 'draft_pending'`, `nothing_written`, `replaced_previous_draft`, `expires_at`, `odoo_host`, `database`, `operation`, `new_name`, `new_partner` (`[id, name]`), `new_expected_revenue`, `new_date_deadline`, `new_description`, `fixed_type`, `fixed_tag`, `fixed_stage`, `fixed_salesperson`, `log_note` (with a `<recorded_for>` placeholder), `recorded_for`, `next_step`, and the record array `duplicates[]` (`duplicate_id`, `duplicate_name`, `duplicate_partner`, `duplicate_stage`, `duplicate_expected_revenue`) |
+| propose opportunity | `ok`, `status: 'draft_pending'`, `nothing_written`, `replaced_previous_draft`, `expires_at`, `odoo_host`, `database`, `operation`, `new_name`, `new_partner` (name), `new_partner_id`, `new_expected_revenue`, `new_date_deadline`, `new_description`, `fixed_type`, `fixed_tag`, `fixed_stage`, `fixed_salesperson`, `log_note` (with a `<recorded_for>` placeholder), `recorded_for`, `next_step`, `duplicate_count`, and with duplicates `duplicates` (one line each, with the id: `#22 Website-Relaunch · Azure Interior · Proposition · 12000`; an unset customer or stage is left out of the line) |
 | propose note | … `lead_id`, `lead_name`, `lead_partner`, `note_text`, `note_footer` (placeholder), `recorded_for`, `next_step` |
-| confirm | `status: 'written'`, `operation`, `record_model`, `record_id`, `record_url`, the written fields (`name`, `partner`, … or `lead_name`, `lead_partner`, `message_id`, `note_text`), `recorded_for`, for W1 `log_note_id` / `log_note_failed` / `log_note_message` |
+| confirm | `status: 'written'`, `operation`, `record_model`, `record_id`, `record_url`, the written fields (`name`, `partner`, `partner_id`, … or `lead_name`, `lead_partner`, `message_id`, `note_text`), `recorded_for`, for W1 `log_note_id` / `log_note_failed` / `log_note_message` |
 
-Declared PII: `new_partner`, `duplicates[].duplicate_partner`, `lead_partner`,
-`partner`, `recorded_for`. The asking person's name is only in `recorded_for`.
+Declared PII: `new_partner`, `duplicates`, `lead_partner`, `partner`,
+`recorded_for`. The asking person's name is only in `recorded_for`.
 An unset value (no customer, no revenue, Odoo's `false`) is left out of the
 row instead of showing as `false` or `null`; a revenue of `0` stays.
+The structural columns the operator may list in `non_personal_fields`
+(`<tool>:-/<column>`: `status`, `operation`, `odoo_host`, `database`,
+`fixed_*`, `next_step`, `record_model`, `code`, `message`) keep their names.
 
 **"Erfasst für" (`recorded_for`).** The display name the channel stated for the
 turn (`callerUserRef.displayName`; Teams states it), with line breaks and

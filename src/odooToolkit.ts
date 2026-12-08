@@ -17,6 +17,7 @@ import type {
   ToolPIIField,
 } from './kernel-types.js';
 import type { OdooResponseCache } from './odooResponseCache.js';
+import { many2oneIdColumn } from './crm/crmReadResult.js';
 
 const ExecuteInputSchema = z.object({
   model: z.string().min(1).max(120),
@@ -56,6 +57,16 @@ function odooM2oPii(field: string): ToolPIIField {
     idPath: '[].'.concat(field, '[0]'),
     type: 'PERSON',
   };
+}
+
+/**
+ * A many2one field of a CRM read result: the CRM scope splits `[id, label]`
+ * into the label in the field's own column and the id in `<field>_id`
+ * (`crm/crmReadResult.ts`, E2E finding B7), so the label column is declared
+ * and the id column is its dedup key.
+ */
+function odooCrmM2oPii(field: string): ToolPIIField {
+  return { path: '[].'.concat(field), idPath: '[].'.concat(many2oneIdColumn(field)), type: 'PERSON' };
 }
 
 /** Record authors and activity owners: `res.users` on every model (F7). */
@@ -126,9 +137,9 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
   // catalogue (ADR 0091). E-mail and phone are always personal; stage,
   // revenue and probability are left to the operator's `non_personal_fields`.
   crm: [
-    odooM2oPii('partner_id'),
-    odooM2oPii('user_id'),
-    odooM2oPii('commercial_partner_id'),
+    odooCrmM2oPii('partner_id'),
+    odooCrmM2oPii('user_id'),
+    odooCrmM2oPii('commercial_partner_id'),
     odooScalarPii('street', 'ADDRESS'),
     odooScalarPii('street2', 'ADDRESS'),
     odooScalarPii('zip', 'ADDRESS'),
@@ -140,14 +151,27 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooScalarPii('mobile', 'PHONE'),
     odooScalarPii('partner_name', 'ORG'),
     odooScalarPii('vat', 'ORG'),
+    // Review of #25: as a pair a many2one column was `unknown` to the shield
+    // and masked; as a bare name a one-word value can pass as an id or enum.
+    // So every person-bearing many2one of the CRM models is declared:
+    // res.partner `parent_id` (the contact's company), mail.activity.type
+    // `default_user_id`, crm.lead `partner_assigned_id` (partner assignment
+    // module); `referred` ("Referred By") and `email_cc` are free text.
+    odooCrmM2oPii('parent_id'),
+    odooCrmM2oPii('default_user_id'),
+    odooCrmM2oPii('partner_assigned_id'),
+    odooScalarPii('referred', 'PERSON'),
+    odooScalarPii('email_cc', 'EMAIL'),
     // mail.message (E2E finding B3): who wrote a note. The note text
     // (`body`) is deliberately NOT declared (Marcel, 2026-12-08, ADR 0429):
     // a declared field is masked whatever the operator says, and the CRM
     // agent has to read and summarise notes. It reaches the model only after
     // the operator lists `odoo_crm_execute:mail.message/body` in the privacy
     // guard's `non_personal_fields`; the identity detector still masks it.
-    odooM2oPii('author_id'),
-    ...AUDIT_USER_PII,
+    odooCrmM2oPii('author_id'),
+    odooCrmM2oPii('create_uid'),
+    odooCrmM2oPii('write_uid'),
+    odooCrmM2oPii('activity_user_id'),
   ],
 };
 
@@ -178,6 +202,9 @@ export function createOdooExecuteTool(
         'Returns the raw Odoo result as JSON (no "{result: …}" wrapper).',
         scope === 'hr'
           ? 'HR red-line fields (wages, tax IDs, bank details, private contact info, emergency contacts) are blocked server-side and will be rejected if requested or stripped from responses.'
+          : '',
+        scope === 'crm'
+          ? 'Results of search_read and read are made readable: a many2one field holds the display name, its record id is in `<field>_id` (`partner_id: "Azure Interior"`, `partner_id_id: 14`). Filter with the field itself and that id (`["partner_id", "=", 14]`); the `_id` column exists only in results, never name it in a domain or in `fields`. An unset field is null (a boolean field stays false); note texts and other HTML fields are plain text.'
           : '',
         scope === 'crm'
           ? '`res.users` is readable for its name only: name `fields` from id, name, display_name; other fields, `read_group` and reads without `fields` are rejected. Opportunities are `crm.lead` records with `type = opportunity`.'

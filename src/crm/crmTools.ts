@@ -8,12 +8,19 @@
  * Confirm takes no argument; it executes the open draft of the same key, not
  * in the turn that proposed it, after the live guard check. Discard drops it.
  *
- * Results are FLAT JSON objects: every preview value is a top-level column,
- * and the duplicates are the one record array. The privacy shield applies
- * declared `piiFields` to top-level columns and to the columns of that one
- * array only (privacy-guard v4 `declaredPii.ts`), so a nested preview would
- * be masked wholesale or not at all. The asking person's name is its own
- * column (`recorded_for`), never inside a text column.
+ * Results are FLAT JSON objects of one row: every preview value is a
+ * top-level column. The privacy shield applies declared `piiFields` to
+ * top-level columns (privacy-guard v4 `declaredPii.ts`), so a nested preview
+ * would be masked wholesale or not at all. The duplicates are no record
+ * array either (E2E finding B11): the shield expands an object with one
+ * record array into one row per record and copies every other column onto
+ * each, so the new opportunity was repeated in every duplicate row. They are
+ * one text line each in `duplicates` (with its id), with `duplicate_count`
+ * beside it. (A list of ids would be one `unknown` column to the shield and
+ * masked; the human reads the ids in the lines.) A many2one value is its name in one column and
+ * its id in `<column>_id`, never an `[id, name]` pair (E2E finding B7). The
+ * asking person's name is its own column (`recorded_for`), never inside a
+ * text column.
  *
  * Tool results follow ADR 0406 / ADR 0078: a stable `code` and a fixed
  * sentence. The log carries codes and error classes, never Odoo's message
@@ -152,9 +159,9 @@ function sameUrl(a: string | undefined, b: string | undefined): boolean {
   return norm(a) === norm(b);
 }
 
-/** A many2one `[id, label]` column (top-level, or of the record array). */
+/** A many2one name column whose record id is in `<path>_id`. */
 function m2oPii(path: string): ToolPIIField {
-  return { path: `${path}[1]`, idPath: `${path}[0]`, type: 'PERSON' };
+  return { path, idPath: `${path}_id`, type: 'PERSON' };
 }
 
 /** A scalar person-name column; its value is its own dedup key. */
@@ -228,7 +235,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       name: CRM_TOOL_NAMES.proposeOpportunity,
       description: [
         'Propose a new opportunity (crm.lead, type opportunity) in the Odoo CRM. Writes nothing:',
-        'it stores a draft for the person who asked and returns its preview (columns new_*, fixed_*, log_note, recorded_for), with up to five open opportunities that look like duplicates (duplicates[]).',
+        'it stores a draft for the person who asked and returns its preview as one row (columns new_*, fixed_*, log_note, recorded_for), with up to five open opportunities that look like duplicates (duplicate_count, and duplicates: one line each with id, name, customer, stage, expected revenue).',
         'Only these fields can be set: name (required), partner_id (an existing customer id read with odoo_execute on res.partner), expected_revenue, date_deadline (YYYY-MM-DD), description (plain text).',
         `Fixed by the plugin: type opportunity, tag "${CRM_IDARIA_TAG}", Odoo's first stage, no salesperson, and an internal log note naming the person it was recorded for.`,
         "A new proposal replaces this person's open one. The draft expires after 15 minutes.",
@@ -245,7 +252,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         required: ['name'],
       },
     },
-    piiFields: [m2oPii('new_partner'), namePii('recorded_for'), m2oPii('duplicates[].duplicate_partner')],
+    piiFields: [m2oPii('new_partner'), namePii('recorded_for'), namePii('duplicates')],
     async handle(input, context) {
       const op = 'create_opportunity';
       const parsed = ProposeOpportunityInput.safeParse(input);
@@ -327,7 +334,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         required: ['lead_id', 'text'],
       },
     },
-    piiFields: [m2oPii('lead_partner'), namePii('recorded_for')],
+    piiFields: [namePii('lead_partner'), namePii('recorded_for')],
     async handle(input, context) {
       const op = 'post_note';
       const parsed = ProposeNoteInput.safeParse(input);
@@ -351,7 +358,8 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
           target,
           leadId: parsed.data.lead_id,
           leadName: typeof lead.name === 'string' ? lead.name : String(parsed.data.lead_id),
-          leadPartner: lead.partner_id ?? false,
+          // The CRM read gives the customer's name (`crm/crmReadResult.ts`).
+          leadPartner: lead.partner_id ?? null,
           text: parsed.data.text,
           body: `${parsed.data.text}\n\n${noteFooter(call.recordedFor)}`,
         };
@@ -387,7 +395,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       { dataClass: 'odoo.crm.lead', operation: 'create' },
       { dataClass: 'odoo.mail.message', operation: 'create' },
     ],
-    piiFields: [m2oPii('partner'), m2oPii('lead_partner'), namePii('recorded_for')],
+    piiFields: [m2oPii('partner'), namePii('lead_partner'), namePii('recorded_for')],
     async handle(input, context) {
       if (!NoArguments.safeParse(input ?? {}).success) return refusal('invalid_input');
       const resolved = resolveCrmCall(deps.turns, context);
@@ -526,7 +534,9 @@ function opportunityColumns(draft: CrmOpportunityDraft, prefix: string): Record<
   const v = draft.values;
   return {
     [`${prefix}name`]: v.name,
-    ...shown(`${prefix}partner`, v.partnerId !== undefined ? [v.partnerId, draft.partnerName ?? String(v.partnerId)] : undefined),
+    ...(v.partnerId !== undefined
+      ? { [`${prefix}partner`]: draft.partnerName ?? String(v.partnerId), [`${prefix}partner_id`]: v.partnerId }
+      : {}),
     ...shown(`${prefix}expected_revenue`, v.expectedRevenue),
     ...shown(`${prefix}date_deadline`, v.dateDeadline),
     ...shown(`${prefix}description`, v.description),
@@ -545,14 +555,20 @@ function opportunityPreview(draft: CrmOpportunityDraft): Record<string, unknown>
     fixed_salesperson: 'none (unassigned)',
     log_note: `internal log note (mail.mt_note), no mail: "${LOG_NOTE_PREFIX} <recorded_for>."`,
     recorded_for: draft.recordedFor,
-    duplicates: draft.duplicates.map((d) => ({
-      duplicate_id: d.id,
-      duplicate_name: d.name,
-      ...shown('duplicate_partner', d.partner_id),
-      ...shown('duplicate_stage', d.stage_id),
-      ...shown('duplicate_expected_revenue', d.expected_revenue),
-    })),
+    duplicate_count: draft.duplicates.length,
+    ...(draft.duplicates.length > 0
+      ? { duplicates: draft.duplicates.map(duplicateLine) }
+      : {}),
   };
+}
+
+/** One duplicate as one line: `#22 Website-Relaunch · Azure Interior · Proposition · 12000`. */
+function duplicateLine(d: CrmDuplicate): string {
+  const parts = [`#${String(d.id)} ${d.name}`, d.partner_id, d.stage_id, d.expected_revenue];
+  return parts
+    .filter((p) => !isEmptyValue(p))
+    .map((p) => (typeof p === 'string' || typeof p === 'number' ? String(p) : JSON.stringify(p)))
+    .join(' · ');
 }
 
 function notePreview(draft: CrmNoteDraft): Record<string, unknown> {
