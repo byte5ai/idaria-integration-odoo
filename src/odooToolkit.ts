@@ -2,8 +2,10 @@ import { z } from 'zod';
 import {
   ALLOWED_METHODS,
   ALLOWED_MODELS,
+  allowedFieldsOf,
+  allowedMethodsOf,
   executeOdoo,
-  RES_USERS_ALLOWED_FIELDS,
+  MAIL_MESSAGE_ALLOWED_FIELDS,
   type OdooScope,
 } from './odooCore.js';
 import type { OdooClient } from './odooClient.js';
@@ -137,6 +139,10 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooScalarPii('mobile', 'PHONE'),
     odooScalarPii('partner_name', 'ORG'),
     odooScalarPii('vat', 'ORG'),
+    // mail.message (E2E finding B3): who wrote a note, and the note itself,
+    // which is free text about the customer.
+    odooM2oPii('author_id'),
+    odooScalarPii('body', 'PERSON'),
     ...AUDIT_USER_PII,
   ],
 };
@@ -171,6 +177,9 @@ export function createOdooExecuteTool(
           : '',
         scope === 'crm'
           ? '`res.users` is readable for its name only: name `fields` from id, name, display_name; other fields, `read_group` and reads without `fields` are rejected. Opportunities are `crm.lead` records with `type = opportunity`.'
+          : '',
+        scope === 'crm'
+          ? `\`mail.message\` holds the notes and messages of an opportunity (its chatter): only search, search_read and search_count; the domain must contain ['model', '=', 'crm.lead'] and ['res_id', '=', <lead id>] (or 'in' a list of lead ids), joined by AND only; name \`fields\` from ${[...MAIL_MESSAGE_ALLOWED_FIELDS].join(', ')}. message_type 'comment' with subtype 'Note' is an internal log note.`
           : '',
       ]
         .filter((s) => s.length > 0)
@@ -219,13 +228,15 @@ export function createOdooExecuteTool(
         if (!outcome.ok) {
           switch (outcome.error.kind) {
             case 'method_not_allowed':
-              return `Error: method_not_allowed — ${outcome.error.method}. Allowed: ${[...ALLOWED_METHODS].join(', ')}.`;
+              return `Error: method_not_allowed — ${outcome.error.method}. Allowed on ${model}: ${[...allowedMethodsOf(model)].join(', ')}.`;
             case 'model_not_allowed':
               return `Error: model_not_allowed — ${outcome.error.model} is not in the ${scope} whitelist (${allowedModels}).`;
             case 'hr_red_line_field':
               return `Error: hr_red_line_field — field \`${outcome.error.field}\` ist server-side gesperrt. Nicht abrufbar.`;
             case 'field_not_allowed':
-              return `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here. Allowed: ${[...RES_USERS_ALLOWED_FIELDS].join(', ')}.`;
+              return `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here. Allowed: ${[...allowedFieldsOf(outcome.error.model)].join(', ')}.`;
+            case 'domain_not_allowed':
+              return `Error: domain_not_allowed — ${outcome.error.model}: ${outcome.error.reason}.`;
           }
         }
         return boundedResultJson(outcome.result, MAX_OUTPUT_CHARS);

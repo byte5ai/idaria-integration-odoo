@@ -99,6 +99,9 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
     'crm.tag',
     'crm.lost.reason',
     'mail.activity.type',
+    // E2E finding B3: the chatter of an opportunity, read-only and pinned to
+    // `crm.lead` records ({@link checkMailMessageRequest}).
+    'mail.message',
     'res.partner',
     'res.users',
   ]),
@@ -111,6 +114,48 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
  * readable field otherwise.
  */
 export const RES_USERS_ALLOWED_FIELDS: ReadonlySet<string> = new Set(['id', 'name', 'display_name']);
+
+/**
+ * The only `mail.message` fields a request may name and a result keeps (CRM
+ * scope): when, what, which kind, who wrote it, on which record. No
+ * recipients, no e-mail addresses, no attachments, no tracking values.
+ */
+export const MAIL_MESSAGE_ALLOWED_FIELDS: ReadonlySet<string> = new Set([
+  'id',
+  'date',
+  'body',
+  'subtype_id',
+  'message_type',
+  'author_id',
+  'model',
+  'res_id',
+]);
+
+/** The field allowlist of a model that has one (`res.users`, `mail.message`). */
+export function allowedFieldsOf(model: string): ReadonlySet<string> {
+  return model === 'mail.message' ? MAIL_MESSAGE_ALLOWED_FIELDS : RES_USERS_ALLOWED_FIELDS;
+}
+
+/** The methods a model allows: its own list (`res.users`, `mail.message`), else {@link ALLOWED_METHODS}. */
+export function allowedMethodsOf(model: string): ReadonlySet<string> {
+  if (model === 'mail.message') return MAIL_MESSAGE_ALLOWED_METHODS;
+  if (model === 'res.users') return RES_USERS_ALLOWED_METHODS;
+  return ALLOWED_METHODS;
+}
+
+/** The only model whose messages the CRM scope reads. */
+export const MAIL_MESSAGE_MODEL = 'crm.lead';
+
+/**
+ * Methods allowed on `mail.message`. No `read`: ids can name a message of any
+ * model, and only a domain can pin it to `crm.lead`. No `read_group`.
+ */
+const MAIL_MESSAGE_ALLOWED_METHODS: ReadonlySet<string> = new Set([
+  'search',
+  'search_read',
+  'search_count',
+  'fields_get',
+]);
 
 /** Methods allowed on `res.users`: no `read_group` (it aggregates any field). */
 const RES_USERS_ALLOWED_METHODS: ReadonlySet<string> = new Set([
@@ -161,7 +206,8 @@ export type OdooCoreError =
   | { kind: 'method_not_allowed'; method: string }
   | { kind: 'model_not_allowed'; model: string; scope: OdooScope }
   | { kind: 'hr_red_line_field'; field: string }
-  | { kind: 'field_not_allowed'; model: string; field: string };
+  | { kind: 'field_not_allowed'; model: string; field: string }
+  | { kind: 'domain_not_allowed'; model: string; reason: string };
 
 export interface OdooExecuteArgs {
   scope: OdooScope;
@@ -201,6 +247,10 @@ export async function executeOdoo(
   }
   if (args.model === 'res.users') {
     const refusal = checkResUsersRequest(args);
+    if (refusal !== undefined) return { ok: false, error: refusal };
+  }
+  if (args.model === 'mail.message') {
+    const refusal = checkMailMessageRequest(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
   if (args.scope === 'crm') {
@@ -252,9 +302,14 @@ export async function executeOdoo(
     result = stripRedLineFields(args.model, result);
   }
   if (args.model === 'res.users' && args.method !== 'fields_get') {
-    result = keepResUsersFields(result);
+    result = keepFields(result, RES_USERS_ALLOWED_FIELDS);
   }
-  for (const ref of extractOdooEntityRefs(args.model, args.method, result)) {
+  if (args.model === 'mail.message' && args.method === 'search_read') {
+    result = keepCrmMessages(result);
+  }
+  // A message is no entity of the knowledge graph: its chatter stays out.
+  const refs = args.model === 'mail.message' ? [] : extractOdooEntityRefs(args.model, args.method, result);
+  for (const ref of refs) {
     deps.entityRefBus.publish(ref);
   }
   return { ok: true, result };
@@ -319,20 +374,105 @@ function checkResUsersRequest(args: OdooExecuteArgs): OdooCoreError | undefined 
   for (const field of domains.flatMap((domain) => domainFields(domain))) {
     if (!RES_USERS_ALLOWED_FIELDS.has(firstSegment(field))) return refuse(field);
   }
-  // `order` as keyword, or positional: search(domain, offset, limit, order),
-  // search_read(domain, fields, offset, limit, order).
+  const orderField = refusedOrderField(args, RES_USERS_ALLOWED_FIELDS);
+  return orderField === undefined ? undefined : refuse(orderField);
+}
+
+/**
+ * The first field of the request's `order` (keyword, or positional:
+ * search(domain, offset, limit, order), search_read(domain, fields, offset,
+ * limit, order)) outside `allowed`, `'(order)'` for an order that is not a
+ * string, or `undefined` when the order is fine. A dotted path counts by its
+ * first segment, or is refused with `dotted: false`.
+ */
+function refusedOrderField(
+  args: OdooExecuteArgs,
+  allowed: ReadonlySet<string>,
+  options: { readonly dotted: boolean } = { dotted: true },
+): string | undefined {
   const positionalOrder =
     args.method === 'search' ? args.positionalArgs[3] : args.method === 'search_read' ? args.positionalArgs[4] : undefined;
   for (const order of [args.kwargs['order'], positionalOrder]) {
     if (order === undefined || order === null || order === false) continue;
-    if (typeof order !== 'string') return refuse('(order)');
+    if (typeof order !== 'string') return '(order)';
     for (const part of order.split(',')) {
       const field = part.trim().split(/\s+/)[0] ?? '';
-      if (field !== '' && !RES_USERS_ALLOWED_FIELDS.has(firstSegment(field))) return refuse(field);
+      if (field === '') continue;
+      if (!options.dotted && field.includes('.')) return field;
+      if (!allowed.has(firstSegment(field))) return field;
     }
   }
   return undefined;
 }
+
+/** A positive integer record id. */
+function isRecordId(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+/**
+ * `mail.message` in the CRM scope (E2E finding B3): the log notes and
+ * messages of opportunities, nothing else.
+ *
+ * - methods {@link MAIL_MESSAGE_ALLOWED_METHODS} only;
+ * - every request but `fields_get` has a domain (keyword or positional), and
+ *   every domain it has is a plain conjunction (leaves, `'&'`; no `'|'`, no
+ *   `'!'`) that pins `model = 'crm.lead'` and names the record(s) with
+ *   `res_id = <id>` or `res_id in [<ids>]`; any other leaf on `model` or
+ *   `res_id` is refused, so the pin cannot be widened;
+ * - domain, `fields` and `order` name only {@link MAIL_MESSAGE_ALLOWED_FIELDS},
+ *   without dotted paths (no `author_id.email`);
+ * - `search_read` names its `fields`; the result keeps only those fields and
+ *   only rows whose `model` is `crm.lead` ({@link keepCrmMessages}).
+ */
+function checkMailMessageRequest(args: OdooExecuteArgs): OdooCoreError | undefined {
+  if (!MAIL_MESSAGE_ALLOWED_METHODS.has(args.method)) {
+    return { kind: 'method_not_allowed', method: args.method };
+  }
+  if (args.method === 'fields_get') return undefined;
+  const refuseField = (field: string): OdooCoreError => ({ kind: 'field_not_allowed', model: args.model, field });
+  const refuseDomain = (reason: string): OdooCoreError => ({ kind: 'domain_not_allowed', model: args.model, reason });
+  const domains = [args.kwargs['domain'], args.positionalArgs[0]].filter((d) => d !== undefined);
+  if (domains.length === 0) return refuseDomain(PIN_REASON);
+  for (const domain of domains) {
+    if (!Array.isArray(domain)) return refuseDomain(PIN_REASON);
+    let pinnedModel = false;
+    let pinnedRecord = false;
+    for (const term of domain) {
+      if (term === '&') continue;
+      if (!Array.isArray(term) || term.length !== 3 || typeof term[0] !== 'string') {
+        return refuseDomain(`only a plain conjunction of conditions is allowed (no '|' or '!'); ${PIN_REASON}`);
+      }
+      const [field, operator, value] = term as [string, unknown, unknown];
+      if (!MAIL_MESSAGE_ALLOWED_FIELDS.has(field)) return refuseField(field);
+      if (field === 'model') {
+        if (operator !== '=' || value !== MAIL_MESSAGE_MODEL) return refuseDomain(PIN_REASON);
+        pinnedModel = true;
+      } else if (field === 'res_id') {
+        const one = operator === '=' && isRecordId(value);
+        const some = operator === 'in' && Array.isArray(value) && value.length > 0 && value.every(isRecordId);
+        if (!one && !some) return refuseDomain(PIN_REASON);
+        pinnedRecord = true;
+      }
+    }
+    if (!pinnedModel || !pinnedRecord) return refuseDomain(PIN_REASON);
+  }
+  if (args.method === 'search_read') {
+    const lists = [args.kwargs['fields'], args.positionalArgs[1]].filter((v) => v !== undefined);
+    if (lists.length === 0) return refuseField('(all fields)');
+    for (const list of lists) {
+      if (!Array.isArray(list) || list.length === 0) return refuseField('(all fields)');
+      for (const field of list) {
+        if (typeof field !== 'string' || !MAIL_MESSAGE_ALLOWED_FIELDS.has(field)) return refuseField(String(field));
+      }
+    }
+  }
+  const orderField = refusedOrderField(args, MAIL_MESSAGE_ALLOWED_FIELDS, { dotted: false });
+  return orderField === undefined ? undefined : refuseField(orderField);
+}
+
+const PIN_REASON = `the domain must contain ['model', '=', '${MAIL_MESSAGE_MODEL}'] and ['res_id', '=', <id>] or ['res_id', 'in', [<ids>]]`;
+
 
 /** Fields of CRM-scope models that point to `res.users`. */
 const CRM_USER_RELATIONS: ReadonlySet<string> = new Set([
@@ -378,14 +518,31 @@ function domainFields(domain: unknown): string[] {
   return out;
 }
 
-function keepResUsersFields(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((v) => keepResUsersFields(v));
+function keepFields(value: unknown, allowed: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value.map((v) => keepFields(v, allowed));
   if (typeof value === 'object' && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [key, v] of Object.entries(value)) {
-      if (RES_USERS_ALLOWED_FIELDS.has(key)) out[key] = v;
+      if (allowed.has(key)) out[key] = v;
     }
     return out;
   }
   return value;
+}
+
+/**
+ * A `mail.message` `search_read` result: only the allowed fields, and only
+ * rows that are not shown to belong to another model (a row whose `model` was
+ * read and is not `crm.lead` is dropped). The domain pin already guarantees
+ * this; the filter is the second line.
+ */
+function keepCrmMessages(value: unknown): unknown {
+  if (!Array.isArray(value)) return keepFields(value, MAIL_MESSAGE_ALLOWED_FIELDS);
+  return value
+    .filter((row) => {
+      if (typeof row !== 'object' || row === null) return false;
+      const model = (row as Record<string, unknown>)['model'];
+      return model === undefined || model === MAIL_MESSAGE_MODEL;
+    })
+    .map((row) => keepFields(row, MAIL_MESSAGE_ALLOWED_FIELDS));
 }
