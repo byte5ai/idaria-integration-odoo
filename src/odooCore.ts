@@ -259,6 +259,14 @@ export async function executeOdoo(
       error: { kind: 'model_not_allowed', model: args.model, scope: args.scope },
     };
   }
+  // The CRM scope accepts the same request shape as the accounting scope
+  // (allow-listed operators, plain domains, exact field forms).
+  if (args.scope === 'crm' && args.method !== 'fields_get') {
+    const shape = requestShape(args);
+    if ('refusal' in shape) return { ok: false, error: shape.refusal };
+    const field = refusedCrmUserPath(shape.paths);
+    if (field !== undefined) return { ok: false, error: { kind: 'field_not_allowed', model: args.model, field } };
+  }
   if (args.scope === 'hr') {
     const violation = findRedLineFieldViolation(args.model, args.kwargs);
     if (violation !== undefined) {
@@ -271,10 +279,6 @@ export async function executeOdoo(
   }
   if (args.model === 'mail.message') {
     const refusal = checkMailMessageRequest(args);
-    if (refusal !== undefined) return { ok: false, error: refusal };
-  }
-  if (args.scope === 'crm') {
-    const refusal = checkCrmUserTraversal(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
   if (args.scope === 'accounting' && args.method !== 'fields_get') {
@@ -563,21 +567,19 @@ const CRM_USER_RELATIONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * In the CRM scope a domain may not reach past a user's name through a
- * relation (`user_id.login`, `create_uid.email` …): that would read
- * `res.users` fields the name-only rule keeps closed, as an existence test.
- * `user_id.name` / `user_id.display_name` / `user_id.id` stay allowed.
+ * In the CRM scope a path may not reach past a user's name through a relation
+ * (`user_id.login`, `create_uid.email` …), in a domain, `fields`, `groupby`,
+ * an aggregate or `order`: that would read `res.users` fields the name-only
+ * rule keeps closed. `user_id.name` / `user_id.display_name` / `user_id.id`
+ * stay allowed. Returns the first refused path.
  */
-function checkCrmUserTraversal(args: OdooExecuteArgs): OdooCoreError | undefined {
-  const domains = [args.kwargs['domain'], args.method === 'read' ? undefined : args.positionalArgs[0]];
-  for (const field of domains.flatMap((domain) => domainFields(domain))) {
+function refusedCrmUserPath(paths: readonly string[]): string | undefined {
+  for (const field of paths) {
     const segments = field.split('.');
     for (let i = 0; i < segments.length - 1; i += 1) {
       if (!CRM_USER_RELATIONS.has(segments[i] ?? '')) continue;
       const rest = segments.slice(i + 1);
-      if (rest.length !== 1 || !RES_USERS_ALLOWED_FIELDS.has(rest[0] ?? '')) {
-        return { kind: 'field_not_allowed', model: args.model, field };
-      }
+      if (rest.length !== 1 || !RES_USERS_ALLOWED_FIELDS.has(rest[0] ?? '')) return field;
     }
   }
   return undefined;
@@ -596,7 +598,7 @@ const PERSONNEL_FIELDS = new Set<string>(['km_home_work', 'birthday', 'place_of_
 const OUTSIDE_SCOPE_KEEP = new Set<string>(['id', 'name', 'display_name']);
 
 /**
- * The domain operators the accounting scope accepts. An allow-list: a
+ * The domain operators the accounting and CRM scopes accept. An allow-list: a
  * sub-domain (`any`, `not any`, and the unchecked `any!` / `not any!` of newer
  * Odoo versions) and any operator a later Odoo adds are refused.
  */
@@ -620,7 +622,7 @@ const GROUPBY_RE = new RegExp(`^(${PATH})(?::${IDENT})?$`);
 /** One part of an `order`: `date desc`, `name asc nulls last`. */
 const ORDER_PART_RE = new RegExp(`^\\s*(${PATH})(?:\\s+(?:asc|desc))?(?:\\s+nulls\\s+(?:first|last))?\\s*$`, 'i');
 
-type AccountingShape = { readonly paths: string[] } | { readonly refusal: OdooCoreError };
+type RequestShape = { readonly paths: string[] } | { readonly refusal: OdooCoreError };
 
 /** Why a domain is not one the accounting scope reads, or `undefined`. */
 function refusedDomain(domain: unknown): string | undefined {
@@ -657,14 +659,14 @@ const POSITIONAL = {
 } as const satisfies Record<string, { fields?: number; groupby?: number; order?: number }>;
 
 /**
- * The shape the accounting scope accepts, and every field path the request
+ * The shape the accounting and CRM scopes accept, and every field path the request
  * names: domains (allow-listed operators, scalar values), `fields` (a field
  * path; in `read_group` also `field:agg` or `alias:agg(field)`), `groupby`
  * (`field` or `field:granularity`), `order` / `orderby` (`field [asc|desc]
  * [nulls first|last]`). Anything else is refused.
  */
-function accountingShape(args: OdooExecuteArgs): AccountingShape {
-  const refuse = (reason: string): AccountingShape => ({ refusal: { kind: 'domain_not_allowed', model: args.model, reason } });
+function requestShape(args: OdooExecuteArgs): RequestShape {
+  const refuse = (reason: string): RequestShape => ({ refusal: { kind: 'domain_not_allowed', model: args.model, reason } });
   const paths: string[] = [];
   for (const domain of domainsOf(args)) {
     const reason = refusedDomain(domain);
@@ -774,7 +776,7 @@ const FILTERED_X2MANY_KEEP: ReadonlySet<string> = new Set(['account.move.line_id
  * (`fields_get`, response-cached): a path may run through accounting models
  * freely; once it reaches a model outside the accounting scope it may only
  * name who that is (`id`, `name`, `display_name`). A request outside the
- * accepted shape ({@link accountingShape}: allow-listed operators only, so no
+ * accepted shape ({@link requestShape}: allow-listed operators only, so no
  * sub-domain), a relation that cannot be resolved, an x2many relation into a
  * model the accounting filter narrows (but a journal entry's own lines), and a
  * field named like private or personnel data are refused. Returns the first
@@ -784,7 +786,7 @@ async function refusedAccountingPath(
   args: OdooExecuteArgs,
   deps: { client: OdooClient; responseCache?: OdooResponseCache },
 ): Promise<OdooCoreError | undefined> {
-  const shape = accountingShape(args);
+  const shape = requestShape(args);
   if ('refusal' in shape) return shape.refusal;
   const refuse = (field: string): OdooCoreError => ({ kind: 'field_not_allowed', model: args.model, field });
   const { paths } = shape;

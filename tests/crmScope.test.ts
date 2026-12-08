@@ -182,6 +182,56 @@ describe('CRM scope — no way past a user name through a relation', () => {
   });
 });
 
+describe('CRM scope — the same request shape as the accounting scope', () => {
+  const crm = (model: string, method: string, positionalArgs: unknown[], kwargs: Record<string, unknown> = {}) =>
+    ({ scope: 'crm' as const, model, method, positionalArgs, kwargs });
+
+  it('refuses operators off the allow-list, non-scalar values, non-list domains and loose field forms, before any request', async () => {
+    const refused = [
+      crm('crm.lead', 'search_count', [[['user_id', 'any!', [['name', '=', 'x']]]]]),
+      crm('crm.lead', 'search_count', [[['partner_id', 'not any!', [['name', '=', 'x']]]]]),
+      crm('crm.lead', 'search_count', [[['partner_id', 'any', [['name', '=', 'x']]]]]),
+      crm('crm.lead', 'search_count', [[['partner_id', 'in', [['name', '=', 'x']]]]]),
+      crm('crm.lead', 'search_count', ["[('name', '=', 'x')]"]),
+      crm('crm.lead', 'search_count', [], { domain: null }),
+      crm('crm.lead', 'read_group', [[], ['expected_revenue:sum'], ['stage_id:month:day']]),
+      crm('crm.lead', 'search_read', [[]], { fields: ['name'], order: 'name desc, (select 1)' }),
+    ];
+    for (const req of refused) {
+      const calls: Call[] = [];
+      const outcome = await executeOdoo(req, { client: stubClient(() => [], calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      assert.equal(outcome.ok, false, JSON.stringify(req));
+      if (!outcome.ok) assert.equal(outcome.error.kind, 'domain_not_allowed', JSON.stringify(req));
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  it('refuses a path past a user name in aggregates, groupings and order as in domains', async () => {
+    const refused = [
+      crm('crm.lead', 'read_group', [[], ['total:sum(user_id.login)'], ['stage_id']]),
+      crm('crm.lead', 'read_group', [[], ['expected_revenue:sum'], ['user_id.login']]),
+      crm('crm.lead', 'search_read', [[]], { fields: ['name'], order: 'create_uid.login desc' }),
+    ];
+    for (const req of refused) {
+      const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      assert.equal(outcome.ok, false, JSON.stringify(req));
+      if (!outcome.ok) assert.equal(outcome.error.kind, 'field_not_allowed', JSON.stringify(req));
+    }
+  });
+
+  it('passes the accepted forms', async () => {
+    const passed = [
+      crm('crm.lead', 'search_count', [['|', ['name', 'ilike', 'x'], '!', ['stage_id', 'in', [1, 2]]]]),
+      crm('crm.lead', 'read_group', [[['probability', '>=', 50]], ['expected_revenue:sum', 'total:sum(expected_revenue)'], ['stage_id', 'create_date:month']]),
+      crm('crm.lead', 'search_read', [[['user_id.name', '=ilike', 'erika%']]], { fields: ['name'], order: 'create_date desc nulls last' }),
+    ];
+    for (const req of passed) {
+      const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      assert.equal(outcome.ok, true, JSON.stringify(req));
+    }
+  });
+});
+
 describe('CRM scope — mail.message gives internal log notes of crm.lead only (E2E B3, ADR 0429)', () => {
   const NOTE_SUBTYPE = 2;
   const PIN = [['model', '=', 'crm.lead'], ['res_id', '=', 48]];
