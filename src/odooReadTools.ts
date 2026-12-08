@@ -110,6 +110,11 @@ async function runRead(
           return { ok: false, message: `Error: domain_not_allowed — ${outcome.error.model}: ${outcome.error.reason}.` };
         case 'filter_unavailable':
           return { ok: false, message: FILTER_UNAVAILABLE_TEXT(outcome.error.model) };
+        default: {
+          // A refusal is never an empty result: a new kind fails here first.
+          const unknown: never = outcome.error;
+          return { ok: false, message: `Error: request_not_allowed — ${String((unknown as { kind?: unknown }).kind)}.` };
+        }
       }
     }
     return { ok: true, result: (outcome as { result: unknown }).result };
