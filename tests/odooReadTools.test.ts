@@ -75,11 +75,21 @@ describe('odoo_query handler', () => {
     assert.equal(called, false, 'must not call Odoo for a non-whitelisted model');
   });
 
-  it('keeps the HR red-line block in force via the shared guard', async () => {
-    const handler = createOdooQueryHandler(deps(stubClient(() => [])));
-    const out = await handler({ model: 'hr.employee', fields: ['name', 'wage'] });
-    assert.match(out, /hr_red_line_field/);
-    assert.match(out, /wage/);
+  it('reads no HR model: HR data goes through the HR toolkit only (ADR 0424)', async () => {
+    let called = false;
+    const handler = createOdooQueryHandler(
+      deps(
+        stubClient(() => {
+          called = true;
+          return [];
+        }),
+      ),
+    );
+    for (const model of ['hr.employee', 'hr.leave', 'hr.payslip', 'resource.calendar']) {
+      const out = await handler({ model, fields: ['name'] });
+      assert.match(out, /hr_model_not_available/, model);
+    }
+    assert.equal(called, false, 'no request left for Odoo');
   });
 });
 
@@ -97,8 +107,22 @@ describe('odoo_describe handler', () => {
     const out = await handler({});
     const parsed = JSON.parse(out);
     assert.ok(Array.isArray(parsed.scopes));
-    const hr = parsed.scopes.find((s: { scope: string }) => s.scope === 'hr');
-    assert.ok(hr.models.includes('hr.employee'));
+    assert.deepEqual(parsed.scopes.map((s: { scope: string }) => s.scope), ['accounting']);
+    assert.ok(!JSON.stringify(parsed).includes('hr.employee'));
+    assert.equal(called, false);
+  });
+
+  it('describes no HR model', async () => {
+    let called = false;
+    const handler = createOdooDescribeHandler(
+      deps(
+        stubClient(() => {
+          called = true;
+          return {};
+        }),
+      ),
+    );
+    assert.match(await handler({ model: 'hr.employee' }), /hr_model_not_available/);
     assert.equal(called, false);
   });
 

@@ -56,6 +56,15 @@ export {
   SCOPE_ORDER,
 } from './odooCore.js';
 export type { OdooScope } from './odooCore.js';
+export { GENERIC_READ_SCOPES, isHrModel } from './odooCore.js';
+export {
+  HR_MODEL_NOT_AVAILABLE,
+  HR_PLUGIN_ID,
+  HrModelNotAvailableError,
+  hrPluginOnlyService,
+  odooClientService,
+  withoutHrModels,
+} from './hrServiceAccess.js';
 
 export { boundedResultJson, createOdooExecuteTool } from './odooToolkit.js';
 

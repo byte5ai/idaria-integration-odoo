@@ -4,6 +4,13 @@
 
 Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 0405). Contains the CRM scope (ADR 0421), #16 and the changes below.
 
+### HR models only through the HR plugin (ADR 0424)
+
+- The generic `odoo_query` / `odoo_describe` tools read the accounting scope only (`GENERIC_READ_SCOPES`); an HR model is answered with `hr_model_not_available` and a pointer to the Odoo HR tools, without a request to Odoo. `odoo.schema@1` names `odoo_query` as a reading tool for accounting models only.
+- `odoo.client` is resolved per consuming plugin (`perCallerService`, no new plugin-api): `@idaria/agent-odoo-hr` gets the full client; every other consumer, the kernel included, gets it without HR records: any method but `fields_get` on an `hr.*` model or a model of the HR whitelist throws `HrModelNotAvailableError` (`hr_model_not_available`) before a request leaves.
+- `odoo.agentToolkit.hr@1` and `odoo.executeTool.hr` resolve for `@idaria/agent-odoo-hr` only; other consumers find no service.
+- `compat.core` is unchanged (`>=1.121.0`). Use together with `@idaria/agent-odoo-hr` 0.6.0, which serves HR data behind its access scopes.
+
 ### CRM scope and the CRM write path (ADR 0421)
 
 - **New scope `crm`** (`src/odooCore.ts`): `crm.lead`, `crm.stage`, `crm.team`, `crm.tag`, `crm.lost.reason`, `mail.activity.type`, `res.partner`, `res.users`. Scopes may now overlap: `scopeForModel` picks the first scope in `SCOPE_ORDER` (accounting, hr, crm), so every model keeps the scope it had (`res.partner` stays `accounting`); `scopesForModel` lists all. Accounting/HR behaviour is unchanged (regression tests).

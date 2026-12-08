@@ -65,6 +65,22 @@ export function scopeForModel(
  */
 export const MAIN_CONNECTION_SCOPES: readonly OdooScope[] = ['accounting', 'hr'];
 
+/**
+ * The scopes the generic `odoo_query` / `odoo_describe` tools read. HR is not
+ * among them: HR records are read only through the HR toolkit, which the HR
+ * plugin registers behind its access scope (ADR 0424), so the generic tools
+ * must not offer a second way to the same data.
+ */
+export const GENERIC_READ_SCOPES: readonly OdooScope[] = ['accounting'];
+
+/**
+ * Whether `model` holds HR data: every `hr.*` model (also those outside the
+ * HR whitelist, such as payslips) and every model of the HR whitelist.
+ */
+export function isHrModel(model: string): boolean {
+  return model.startsWith('hr.') || ALLOWED_MODELS.hr.has(model);
+}
+
 /** Every scope whose whitelist lists `model`, in {@link SCOPE_ORDER}. */
 export function scopesForModel(model: string): readonly OdooScope[] {
   return SCOPE_ORDER.filter((scope) => ALLOWED_MODELS[scope].has(model));

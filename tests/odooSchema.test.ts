@@ -52,7 +52,10 @@ describe('odoo.schema@1 — listModels', () => {
     const off = service(stubClient(() => ({})), false).listModels();
     assert.ok(off.every((m) => m.tools.join() === 'odoo_execute'));
     const on = service(stubClient(() => ({})), true).listModels();
-    assert.ok(on.every((m) => m.tools.join() === 'odoo_execute,odoo_query'));
+    // odoo_query reads no HR model (ADR 0424).
+    assert.ok(on.filter((m) => m.scope !== 'hr').every((m) => m.tools.join() === 'odoo_execute,odoo_query'));
+    assert.ok(on.filter((m) => m.scope === 'hr').every((m) => m.tools.join() === 'odoo_execute'));
+    assert.ok(on.some((m) => m.scope === 'hr'), 'precondition: HR models are listed');
   });
 });
 

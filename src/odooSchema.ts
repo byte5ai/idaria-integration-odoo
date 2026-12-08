@@ -14,6 +14,7 @@
 import {
   ALLOWED_MODELS,
   executeOdoo,
+  GENERIC_READ_SCOPES,
   MAIN_CONNECTION_SCOPES,
   SCOPE_ORDER,
   scopeForModel,
@@ -114,8 +115,9 @@ export function createOdooSchemaService(
   const scopes: readonly OdooScope[] = deps.crm ? SCOPE_ORDER : MAIN_CONNECTION_SCOPES;
   const depsFor = (scope: OdooScope): OdooReadToolDeps =>
     scope === 'crm' && deps.crm ? deps.crm : deps;
+  // `odoo_query` reads the generic scopes only (no HR, ADR 0424).
   const toolsFor = (scope: OdooScope): readonly string[] =>
-    MAIN_CONNECTION_SCOPES.includes(scope) ? mainTools : [ODOO_EXECUTE_TOOL_NAME];
+    GENERIC_READ_SCOPES.includes(scope) ? mainTools : [ODOO_EXECUTE_TOOL_NAME];
   const names = new Set(scopes.flatMap((scope) => [...ALLOWED_MODELS[scope]]));
   const models: readonly OdooSchemaModel[] = [...names]
     .map((model) => {

@@ -176,7 +176,7 @@ setup:
     - key: "odoo_generic_read_enabled"
       type: "boolean"
       label: "Generische Odoo-Read-Tools aktivieren"
-      help: "Registriert die orchestrator-weiten Tools `odoo_query` (search_read) und `odoo_describe` (Schema). Sie lesen über die HR-/Accounting-Scope-Grenze hinweg (model-auto-routing), bleiben aber strikt read-only und behalten die HR-Red-Line-Sperren (Gehälter, Bank-/Privatdaten). Default aus — ohne Aktivierung läuft Odoo-Zugriff nur über die Sub-Agents. Das `odoo_version`-Tool ist unabhängig davon immer aktiv."
+      help: "Registriert die orchestrator-weiten Tools `odoo_query` (search_read) und `odoo_describe` (Schema). Sie lesen die Accounting-Modelle (model-auto-routing), strikt read-only; HR-Modelle lesen sie nicht, HR-Daten gibt es nur über die Odoo-HR-Tools. Default aus — ohne Aktivierung läuft Odoo-Zugriff nur über die Sub-Agents. Das `odoo_version`-Tool ist unabhängig davon immer aktiv."
       required: false
       default: false
 
@@ -377,7 +377,7 @@ capabilities:
     description: "Read the Odoo server version."
     side_effects: "read"
   - id: "odoo_query"
-    description: "Read-only generic Odoo query (opt-in)."
+    description: "Read-only generic Odoo query over the accounting models, no HR models (opt-in)."
     side_effects: "read"
   - id: "odoo_describe"
     description: "Read Odoo model field metadata (opt-in)."
@@ -420,6 +420,10 @@ provides:
 # serviceTypeRegistry (providedBy is derived from this plugin's id), so a
 # builder-generated agent that declares `external_reads` against `odoo.client`
 # typechecks + resolves at activate-time — no middleware restart.
+# HR records reach `@idaria/agent-odoo-hr` only: every other consumer of
+# `odoo.client` gets the client without them (schema via `fields_get` stays),
+# and `odoo.agentToolkit.hr` / `odoo.executeTool.hr` resolve for that plugin
+# alone (`src/hrServiceAccess.ts`).
 service_types:
   - service: "odoo.client"
     type:
