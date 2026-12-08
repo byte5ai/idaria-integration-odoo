@@ -54,17 +54,22 @@ export {
   MAIN_CONNECTION_SCOPES,
   RES_USERS_ALLOWED_FIELDS,
   SCOPE_ORDER,
+  GENERIC_READ_SCOPES,
+  isHrModel,
 } from './odooCore.js';
 export type { OdooScope } from './odooCore.js';
-export { GENERIC_READ_SCOPES, isHrModel } from './odooCore.js';
 export {
   HR_MODEL_NOT_AVAILABLE,
   HR_PLUGIN_ID,
   HrModelNotAvailableError,
+  ODOO_REQUEST_NOT_ALLOWED,
+  OdooRequestNotAllowedError,
   hrPluginOnlyService,
+  odooCacheService,
   odooClientService,
-  withoutHrModels,
+  restrictedOdooClient,
 } from './hrServiceAccess.js';
+export type { RestrictedClientDeps, RestrictedOdooClient } from './hrServiceAccess.js';
 
 export { boundedResultJson, createOdooExecuteTool } from './odooToolkit.js';
 

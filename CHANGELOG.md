@@ -7,9 +7,12 @@ Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 04
 ### HR models only through the HR plugin (ADR 0424)
 
 - The generic `odoo_query` / `odoo_describe` tools read the accounting scope only (`GENERIC_READ_SCOPES`); an HR model is answered with `hr_model_not_available` and a pointer to the Odoo HR tools, without a request to Odoo. `odoo.schema@1` names `odoo_query` as a reading tool for accounting models only.
-- `odoo.client` is resolved per consuming plugin (`perCallerService`, no new plugin-api): `@idaria/agent-odoo-hr` gets the full client; every other consumer, the kernel included, gets it without HR records: any method but `fields_get` on an `hr.*` model or a model of the HR whitelist throws `HrModelNotAvailableError` (`hr_model_not_available`) before a request leaves.
-- `odoo.agentToolkit.hr@1` and `odoo.executeTool.hr` resolve for `@idaria/agent-odoo-hr` only; other consumers find no service.
-- `compat.core` is unchanged (`>=1.121.0`). Use together with `@idaria/agent-odoo-hr` 0.6.0, which serves HR data behind its access scopes.
+- The accounting scope reads no personnel data behind a relation: a path in the domain, `fields`, `groupby` or `order` through a relation towards an employee beyond its id or name, or naming a private or personnel field, is refused (`field_not_allowed`). This applies to the generic tools and the accounting toolkit.
+- `odoo.client` is resolved per consuming plugin (`perCallerService`, no new plugin-api). `@idaria/agent-odoo-hr` gets the full client. Every other consumer, the kernel included, gets a frozen read-only facade (`execute`, `version`, `getDb`, `getUid`, `checkCredentials`): `execute` takes a plain request, copies it, and runs it through the same allow-list as the generic tools (accounting models, read methods, personnel paths refused), plus `fields_get` on the HR whitelist with red lines stripped. HR records throw `HrModelNotAvailableError` (`hr_model_not_available`), anything else outside the allow-list `OdooRequestNotAllowedError` (`odoo_request_not_allowed`), before a request leaves.
+- `odoo.cache` is resolved per consuming plugin as well: each consumer gets a cache of its own, never the integration's.
+- `odoo.agentToolkit.hr@1` and `odoo.executeTool.hr` stay published, so a `requires:` on them is met, but they resolve for `@idaria/agent-odoo-hr` only; for any other consumer the service is `undefined`.
+- Bundled kernel consumers of `odoo.client` read HR records only through the HR plugin's scoped tool (kernel follow-up); until then they read none.
+- `compat.core` is unchanged (`>=1.121.0`). Use together with `@idaria/agent-odoo-hr` 0.6.0, which serves HR data behind its access scopes. Until 0.6.0 is installed, `@idaria/agent-odoo-hr` 0.5.x serves its HR tools and pages without an access-scope check, as before.
 
 ### CRM scope and the CRM write path (ADR 0421)
 

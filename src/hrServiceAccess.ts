@@ -1,12 +1,14 @@
 /**
  * HR data leaves this plugin through one consumer only: `@idaria/agent-odoo-hr`,
  * which registers its HR tools and pages behind its access scopes (ADR 0424).
- * Every other consuming plugin gets
+ * Every other consuming plugin, the kernel included, gets
  *
- *  - `odoo.client` without HR records: `execute` refuses every method but
- *    `fields_get` on an HR model (`isHrModel`) before a request leaves for
- *    Odoo. `fields_get` returns the schema, no record, and the kernel's
- *    privacy field classification reads relations through it;
+ *  - `odoo.client` as a read-only facade over the accounting scope: the same
+ *    allow-list as the generic tools (`executeOdoo`, accounting models, read
+ *    methods, no personnel paths), plus `fields_get` on the HR whitelist
+ *    (schema, red lines stripped). Nothing else reaches Odoo. The facade
+ *    holds no reference a consumer could reach the client through;
+ *  - its own `odoo.cache`, so it neither reads nor fills the integration's;
  *  - no `odoo.agentToolkit.hr` and no `odoo.executeTool.hr` (the service
  *    resolves to nothing, as if it were not published).
  *
@@ -16,17 +18,25 @@
 
 import { perCallerService, type PerCallerFactory, type ServiceCaller } from '@idaria/plugin-api';
 
-import type { OdooClient, OdooExecuteRequest } from './odooClient.js';
-import { isHrModel } from './odooCore.js';
+import type { EntityRefBus } from './kernel-types.js';
+import type { OdooClient, OdooExecuteRequest, OdooServerVersion } from './odooClient.js';
+import { ALLOWED_MODELS, executeOdoo, isHrModel, type OdooCoreError, type OdooScope } from './odooCore.js';
+import { OdooResponseCache } from './odooResponseCache.js';
 
 /** The plugin that serves HR data behind its access scopes. */
 export const HR_PLUGIN_ID = '@idaria/agent-odoo-hr';
 
-/** The one method on an HR model every consumer may call: schema, no records. */
-const SCHEMA_METHOD = 'fields_get';
-
 /** `code` of the refusal a consumer other than the HR plugin gets for an HR model. */
 export const HR_MODEL_NOT_AVAILABLE = 'hr_model_not_available';
+
+/** `code` of a request the facade refuses for another reason. */
+export const ODOO_REQUEST_NOT_ALLOWED = 'odoo_request_not_allowed';
+
+/** The one method on an HR model the facade passes: schema, no records. */
+const SCHEMA_METHOD = 'fields_get';
+
+/** The scope every other read of the facade runs in. */
+const FACADE_SCOPE: OdooScope = 'accounting';
 
 export class HrModelNotAvailableError extends Error {
   readonly code = HR_MODEL_NOT_AVAILABLE;
@@ -37,33 +47,103 @@ export class HrModelNotAvailableError extends Error {
   }
 }
 
+export class OdooRequestNotAllowedError extends Error {
+  readonly code = ODOO_REQUEST_NOT_ALLOWED;
+
+  constructor(readonly refusal: OdooCoreError | { kind: 'invalid_request' }) {
+    super(`${ODOO_REQUEST_NOT_ALLOWED}: ${refusal.kind}`);
+    this.name = 'OdooRequestNotAllowedError';
+  }
+}
+
+/** The members a consumer other than the HR plugin gets: nothing else. */
+export interface RestrictedOdooClient {
+  execute(req: OdooExecuteRequest): Promise<unknown>;
+  version(): Promise<OdooServerVersion>;
+  getDb(): Promise<string>;
+  getUid(): Promise<number>;
+  checkCredentials(): Promise<void>;
+}
+
+export interface RestrictedClientDeps {
+  readonly entityRefBus: EntityRefBus;
+  readonly responseCache?: OdooResponseCache;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * A copy of `req` built from checked values: strings for model and method, a
+ * structured clone of the arguments (each getter read once, no functions, no
+ * `toJSON`). What is checked is what is sent.
+ */
+function checkedRequest(req: unknown): OdooExecuteRequest {
+  if (!isPlainObject(req)) throw new OdooRequestNotAllowedError({ kind: 'invalid_request' });
+  const { model, method, positionalArgs, kwargs } = req;
+  if (typeof model !== 'string' || typeof method !== 'string') {
+    throw new OdooRequestNotAllowedError({ kind: 'invalid_request' });
+  }
+  if (!Array.isArray(positionalArgs) || !isPlainObject(kwargs)) {
+    throw new OdooRequestNotAllowedError({ kind: 'invalid_request' });
+  }
+  let copy: { positionalArgs: unknown[]; kwargs: Record<string, unknown> };
+  try {
+    copy = structuredClone({ positionalArgs, kwargs });
+  } catch {
+    throw new OdooRequestNotAllowedError({ kind: 'invalid_request' });
+  }
+  return { model, method, positionalArgs: copy.positionalArgs, kwargs: copy.kwargs };
+}
+
+/**
+ * The facade for every consumer but the HR plugin. Frozen closures over
+ * `client`; the object carries no reference to it.
+ */
+export function restrictedOdooClient(client: OdooClient, deps: RestrictedClientDeps): RestrictedOdooClient {
+  const execute = async (raw: OdooExecuteRequest): Promise<unknown> => {
+    const req = checkedRequest(raw);
+    let scope: OdooScope = FACADE_SCOPE;
+    if (isHrModel(req.model)) {
+      if (req.method !== SCHEMA_METHOD || !ALLOWED_MODELS.hr.has(req.model)) throw new HrModelNotAvailableError(req.model);
+      scope = 'hr';
+    }
+    const outcome = await executeOdoo(
+      { scope, ...req },
+      { client, entityRefBus: deps.entityRefBus, ...(deps.responseCache ? { responseCache: deps.responseCache } : {}) },
+    );
+    if (!outcome.ok) throw new OdooRequestNotAllowedError(outcome.error);
+    return outcome.result;
+  };
+  return Object.freeze({
+    execute,
+    version: () => client.version(),
+    getDb: () => client.getDb(),
+    getUid: () => client.getUid(),
+    checkCredentials: () => client.checkCredentials(),
+  });
+}
+
 function isHrPlugin(caller: ServiceCaller): boolean {
   return caller.pluginId === HR_PLUGIN_ID;
 }
 
-/**
- * `client` with HR records refused (`fields_get` passes). Every other member
- * is the client's own, bound to it, so session handling and auth reporting
- * stay shared.
- */
-export function withoutHrModels(client: OdooClient): OdooClient {
-  const execute = async (req: OdooExecuteRequest): Promise<unknown> => {
-    if (isHrModel(req.model) && req.method !== SCHEMA_METHOD) throw new HrModelNotAvailableError(req.model);
-    return client.execute(req);
-  };
-  return new Proxy(client, {
-    get(target, prop) {
-      if (prop === 'execute') return execute;
-      const value: unknown = Reflect.get(target, prop, target);
-      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-    },
-  });
+/** `odoo.client`: the full client for the HR plugin, the facade for anyone else. */
+export function odooClientService(
+  client: OdooClient,
+  deps: RestrictedClientDeps,
+): PerCallerFactory<OdooClient | RestrictedOdooClient> {
+  const restricted = restrictedOdooClient(client, deps);
+  return perCallerService((caller) => (isHrPlugin(caller) ? client : restricted));
 }
 
-/** `odoo.client`: the full client for the HR plugin, without HR models for anyone else. */
-export function odooClientService(client: OdooClient): PerCallerFactory<OdooClient> {
-  const restricted = withoutHrModels(client);
-  return perCallerService((caller) => (isHrPlugin(caller) ? client : restricted));
+/** `odoo.cache`: a cache of its own for every consumer (memoized per caller
+ *  by the kernel), never the integration's. */
+export function odooCacheService(): PerCallerFactory<OdooResponseCache> {
+  return perCallerService(() => new OdooResponseCache());
 }
 
 /** An HR service (`odoo.agentToolkit.hr`, `odoo.executeTool.hr`): the HR plugin only. */

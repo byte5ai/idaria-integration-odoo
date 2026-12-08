@@ -16,8 +16,9 @@
  * (`GENERIC_READ_SCOPES`): HR models are refused, HR data is read through the
  * HR toolkit alone. When enabled, every call still routes through
  * `executeOdoo`, so the model whitelist, the read-only method whitelist, the
- * response cache, and — critically — the HR red-line field stripping all
- * remain in force. `odoo_version` leaks no business data and is always on.
+ * response cache and the accounting scope's refusal of personnel paths
+ * (`employee_id.…` beyond the name, private and personnel fields) remain in
+ * force. `odoo_version` leaks no business data and is always on.
  */
 
 import { z } from 'zod';

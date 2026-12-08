@@ -48,8 +48,8 @@ export const ALLOWED_METHODS = new Set<string>([
  * so the first scope in {@link SCOPE_ORDER} that lists the model wins: a model
  * that was in `accounting` or `hr` before 0.9.0 keeps that scope. Used by the
  * generic `odoo_query` / `odoo_describe` native tools to auto-route a read
- * through the right scope guard (and thus the right HR red-line stripping)
- * without the model having to pass a scope explicitly.
+ * through the right scope guard without the model having to pass a scope
+ * explicitly (they read `GENERIC_READ_SCOPES` only).
  */
 export function scopeForModel(
   model: string,
@@ -59,9 +59,9 @@ export function scopeForModel(
 }
 
 /**
- * The scopes the MAIN connection reads (ADR 0421 §6): the generic
- * `odoo_query` / `odoo_describe` tools route only into these. The `crm`
- * scope is read over the second connection, through `odoo.agentToolkit.crm`.
+ * The scopes the MAIN connection reads (ADR 0421 §6). The `crm` scope is read
+ * over the second connection, through `odoo.agentToolkit.crm`. The generic
+ * tools read a subset of these, `GENERIC_READ_SCOPES`.
  */
 export const MAIN_CONNECTION_SCOPES: readonly OdooScope[] = ['accounting', 'hr'];
 
@@ -270,6 +270,10 @@ export async function executeOdoo(
   if (args.scope === 'crm') {
     const refusal = checkCrmUserTraversal(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
+  }
+  if (args.scope === 'accounting') {
+    const field = personnelPathIn(args);
+    if (field !== undefined) return { ok: false, error: { kind: 'field_not_allowed', model: args.model, field } };
   }
   // Internal log notes only: the plugin adds the note pin and filters rows.
   let noteFilter: ((result: unknown) => unknown) | undefined;
@@ -561,6 +565,60 @@ function checkCrmUserTraversal(args: OdooExecuteArgs): OdooCoreError | undefined
       const rest = segments.slice(i + 1);
       if (rest.length !== 1 || !RES_USERS_ALLOWED_FIELDS.has(rest[0] ?? '')) {
         return { kind: 'field_not_allowed', model: args.model, field };
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Fields of a person's private or personnel data, wherever they sit. */
+function isPersonnelField(segment: string): boolean {
+  return HR_RED_LINE_FIELDS.has(segment) || segment.startsWith('private_') || segment.startsWith('emergency_')
+    || PERSONNEL_FIELDS.has(segment);
+}
+
+/** HR fields the hr module adds outside the HR models (`res.users`, partners). */
+const PERSONNEL_FIELDS = new Set<string>(['km_home_work', 'birthday', 'place_of_birth', 'country_of_birth', 'marital', 'spouse_complete_name', 'children', 'visa_no', 'work_permit_name']);
+
+/** What a relation towards an employee may still name: who it is. */
+const EMPLOYEE_RELATION_KEEP = new Set<string>(['id', 'name', 'display_name']);
+
+function isEmployeeRelation(segment: string): boolean {
+  return /(^|_)employee(_ids?)?$/.test(segment) || /^employee(_[a-z]+)*_ids?$/.test(segment);
+}
+
+/**
+ * ADR 0424 — the accounting scope reads no personnel data behind a relation:
+ * a path in the domain, `fields`, `groupby` or `order` that names a private
+ * or personnel field, or that goes through a relation towards an employee
+ * (`employee_id.…`, `employee_ids.…`) beyond its id or name. Returns the
+ * first such path. A domain value is never read as a path.
+ */
+function personnelPathIn(args: OdooExecuteArgs): string | undefined {
+  const paths: string[] = [];
+  const domains = [args.kwargs['domain'], args.method === 'read' ? undefined : args.positionalArgs[0]];
+  paths.push(...domains.flatMap((domain) => domainFields(domain)));
+  const lists = [args.kwargs['fields'], args.kwargs['groupby'], args.positionalArgs[1]];
+  if (args.method === 'read_group') lists.push(args.positionalArgs[2]);
+  for (const list of lists) {
+    if (typeof list === 'string') paths.push(list);
+    else if (Array.isArray(list)) for (const item of list) if (typeof item === 'string') paths.push(item);
+  }
+  const positionalOrder =
+    args.method === 'search' ? args.positionalArgs[3] : args.method === 'search_read' ? args.positionalArgs[4] : undefined;
+  for (const order of [args.kwargs['order'], positionalOrder]) {
+    if (typeof order === 'string') {
+      for (const part of order.split(',')) paths.push(part.trim().split(/\s+/)[0] ?? '');
+    }
+  }
+  for (const raw of paths) {
+    // `read_group` aggregates: `amount:sum`, `date:month`.
+    const segments = raw.split(':')[0]!.split('.');
+    for (let i = 0; i < segments.length; i += 1) {
+      const segment = segments[i] ?? '';
+      if (isPersonnelField(segment)) return raw;
+      if (isEmployeeRelation(segment) && i + 1 < segments.length && !EMPLOYEE_RELATION_KEEP.has(segments[i + 1] ?? '')) {
+        return raw;
       }
     }
   }

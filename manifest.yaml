@@ -421,9 +421,10 @@ provides:
 # builder-generated agent that declares `external_reads` against `odoo.client`
 # typechecks + resolves at activate-time — no middleware restart.
 # HR records reach `@idaria/agent-odoo-hr` only: every other consumer of
-# `odoo.client` gets the client without them (schema via `fields_get` stays),
-# and `odoo.agentToolkit.hr` / `odoo.executeTool.hr` resolve for that plugin
-# alone (`src/hrServiceAccess.ts`).
+# `odoo.client` gets a read-only facade over the accounting models (schema of
+# HR models via `fields_get` stays) and its own `odoo.cache`;
+# `odoo.agentToolkit.hr` / `odoo.executeTool.hr` resolve for that plugin alone
+# (`src/hrServiceAccess.ts`).
 service_types:
   - service: "odoo.client"
     type:

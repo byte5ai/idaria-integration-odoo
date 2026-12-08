@@ -12,7 +12,7 @@ import {
   readPositiveNumber,
   readString,
 } from './configValues.js';
-import { hrPluginOnlyService, odooClientService } from './hrServiceAccess.js';
+import { hrPluginOnlyService, odooCacheService, odooClientService, type RestrictedOdooClient } from './hrServiceAccess.js';
 import { NorthDataClient } from './northDataClient.js';
 import { NorthDataIngest } from './northDataIngest.js';
 import { NorthDataResponseCache } from './northDataResponseCache.js';
@@ -172,16 +172,6 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   });
   const cache = new OdooResponseCache();
 
-  // ADR 0424 — HR models only for the HR plugin (`hrServiceAccess.ts`).
-  const disposeClient = ctx.services.provide<OdooClient>(
-    ODOO_CLIENT_SERVICE_NAME,
-    odooClientService(client),
-  );
-  const disposeCache = ctx.services.provide<OdooResponseCache>(
-    ODOO_CACHE_SERVICE_NAME,
-    cache,
-  );
-
   // Phase 5B M3+M4: publish scope-locked `odoo_execute` LocalSubAgentTools
   // for the accounting + HR sub-agent plugins. The factory bakes in the
   // scope (model + method whitelists) at construction time, so the
@@ -196,6 +186,17 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
       `[odoo] requires '${ENTITY_REF_BUS_SERVICE_NAME}' service (kernel must publish before plugin activation)`,
     );
   }
+  // ADR 0424 — HR records only for the HR plugin; every other consumer gets
+  // a read-only facade over the accounting scope and a cache of its own
+  // (`hrServiceAccess.ts`).
+  const disposeClient = ctx.services.provide<OdooClient | RestrictedOdooClient>(
+    ODOO_CLIENT_SERVICE_NAME,
+    odooClientService(client, { entityRefBus }),
+  );
+  const disposeCache = ctx.services.provide<OdooResponseCache>(
+    ODOO_CACHE_SERVICE_NAME,
+    odooCacheService(),
+  );
   const accountingExecuteTool = createOdooExecuteTool('accounting', {
     client,
     entityRefBus,
