@@ -9,6 +9,7 @@ import {
 } from '@idaria/integration-odoo';
 import type { OdooClient, OdooReadToolDeps } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
+import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
 
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
@@ -33,7 +34,7 @@ function stubClient(
 }
 
 function deps(client: OdooClient): OdooReadToolDeps {
-  return { client, entityRefBus: newBus() };
+  return { client, entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER };
 }
 
 describe('scopeForModel', () => {

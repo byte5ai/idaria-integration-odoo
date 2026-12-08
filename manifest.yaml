@@ -181,6 +181,20 @@ setup:
       default: false
 
     # ------------------------------------------------------------------
+    # Accounting scope: payroll accounts and journals
+    # ------------------------------------------------------------------
+    - key: "odoo_payroll_accounts"
+      type: "string"
+      label: "Lohnkonten"
+      help: "Kontonummern der Lohn- und Gehaltskonten, durch Komma getrennt: einzelne Codes (4120), Präfixe (41*) oder Bereiche gleicher Länge (4100-4199, 1740-1749). Lohnkonten, Lohnjournale und private Mitarbeiterkontakte gehören nicht zum Buchhaltungsumfang; Buchungen darauf lesen die Buchhaltungs-Tools nicht, HR liest sie über Odoo-HR. Leer = Lohnkonten werden am Namen erkannt (z. B. Löhne, Gehälter, soziale Abgaben), mit Hinweis auf der Plugin-Seite."
+      required: false
+    - key: "odoo_payroll_journals"
+      type: "string"
+      label: "Lohnjournale"
+      help: "Kürzel der Lohnjournale in Odoo, durch Komma getrennt (z. B. LOHN). Leer = Lohnjournale werden am Namen erkannt (Lohn, Gehalt, Payroll), mit Hinweis auf der Plugin-Seite."
+      required: false
+
+    # ------------------------------------------------------------------
     # Entity-Sync (proactive graph population via ctx.jobs.register)
     # ------------------------------------------------------------------
     - key: "odoo_entity_sync_enabled"

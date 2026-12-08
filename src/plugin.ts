@@ -62,6 +62,7 @@ import {
   type OdooSchemaService,
 } from './odooSchema.js';
 import type { OdooReadToolDeps } from './odooReadTools.js';
+import { AccountingExclusions, PAYROLL_SETUP_KEYS, parsePayrollSettings, payrollSetupNotice } from './accountingExclusions.js';
 import type { CrmTurnContextSource } from './crm/crmCallContext.js';
 import { CrmDraftStore } from './crm/crmDrafts.js';
 import { CRM_SETUP_KEYS, readCrmWritesEnabled, readOdooCrmConnectionSettings } from './crm/crmSettings.js';
@@ -165,12 +166,25 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   // real call, instead of only as tool text in a chat turn.
   if (insecureTls) warn(INSECURE_TLS_RETIRED_WARNING);
   // #10 — every Odoo request goes through ctx.http (allow-list, egress check).
+  // Payroll accounts and journals and private employee contacts are not part
+  // of the accounting scope (`accountingExclusions.ts`). Without configured
+  // codes they are recognised by name, and the plugin shows a setup notice.
+  const payrollSettings = parsePayrollSettings({
+    accounts: ctx.config.get<unknown>(PAYROLL_SETUP_KEYS.accounts),
+    journals: ctx.config.get<unknown>(PAYROLL_SETUP_KEYS.journals),
+  });
+  const payrollNotice = payrollSetupNotice(payrollSettings);
+  if (payrollNotice) {
+    warn(`[odoo] ${payrollNotice.detail ?? ''}`);
+    ctx.status?.report(payrollNotice);
+  }
   const client = new OdooClient({
     ...settings,
     fetchImpl: odooFetchFromContext(ctx),
-    authObserver: createAuthStatusReporter(ctx.status),
+    authObserver: createAuthStatusReporter(ctx.status, payrollNotice),
   });
   const cache = new OdooResponseCache();
+  const accountingFilter = new AccountingExclusions({ client, settings: payrollSettings });
 
   // Phase 5B M3+M4: publish scope-locked `odoo_execute` LocalSubAgentTools
   // for the accounting + HR sub-agent plugins. The factory bakes in the
@@ -191,7 +205,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   // (`hrServiceAccess.ts`).
   const disposeClient = ctx.services.provide<OdooClient | RestrictedOdooClient>(
     ODOO_CLIENT_SERVICE_NAME,
-    odooClientService(client, { entityRefBus }),
+    odooClientService(client, { entityRefBus, accountingFilter }),
   );
   const disposeCache = ctx.services.provide<OdooResponseCache>(
     ODOO_CACHE_SERVICE_NAME,
@@ -201,6 +215,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
     client,
     entityRefBus,
     responseCache: cache,
+    accountingFilter,
   });
   const hrExecuteTool = createOdooExecuteTool('hr', {
     client,
@@ -253,7 +268,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   // `odoo_generic_read_enabled` — they widen Odoo reads beyond the accounting
   // sub-agent boundary, route through executeOdoo so the model whitelist
   // stays in force, and read no HR model (`GENERIC_READ_SCOPES`).
-  const readToolDeps = { client, entityRefBus, responseCache: cache };
+  const readToolDeps = { client, entityRefBus, responseCache: cache, accountingFilter };
   const disposeVersionTool = ctx.tools.register(
     odooVersionToolSpec,
     createOdooVersionHandler(readToolDeps),
@@ -508,10 +523,11 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
         odooFetchFromContext(ctx),
         Math.ceil(60_000 / ENTITY_SYNC_REQUESTS_PER_MINUTE),
       ),
-      authObserver: createAuthStatusReporter(ctx.status),
+      authObserver: createAuthStatusReporter(ctx.status, payrollNotice),
     });
     const sync = new OdooEntitySync({
       odoo: syncClient,
+      exclusions: accountingFilter,
       graph: graphForSync,
       pageSize,
       maxPerModel,

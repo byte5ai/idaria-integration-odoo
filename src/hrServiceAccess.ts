@@ -5,7 +5,8 @@
  *
  *  - `odoo.client` as a read-only facade over the accounting scope: the same
  *    allow-list as the generic tools (`executeOdoo`, accounting models, read
- *    methods, paths into other models only to who it is), plus `fields_get`
+ *    methods, paths into other models only to who it is, payroll and private
+ *    contacts left out by the accounting filter), plus `fields_get`
  *    on any model (schema only, red lines stripped). Nothing else reaches
  *    Odoo. The facade holds no reference a consumer could reach the client
  *    through;
@@ -23,6 +24,7 @@ import type { EntityRefBus } from './kernel-types.js';
 import type { OdooClient, OdooExecuteRequest, OdooServerVersion } from './odooClient.js';
 import { executeOdoo, isHrModel, stripRedLineFields, type OdooCoreError, type OdooScope } from './odooCore.js';
 import { OdooResponseCache } from './odooResponseCache.js';
+import type { AccountingFilter } from './accountingExclusions.js';
 
 /** The plugin that serves HR data behind its access scopes. */
 export const HR_PLUGIN_ID = '@idaria/agent-odoo-hr';
@@ -69,6 +71,8 @@ export interface RestrictedOdooClient {
 export interface RestrictedClientDeps {
   readonly entityRefBus: EntityRefBus;
   readonly responseCache?: OdooResponseCache;
+  /** Payroll and private contacts out of the accounting scope. */
+  readonly accountingFilter: AccountingFilter;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -123,7 +127,12 @@ export function restrictedOdooClient(client: OdooClient, deps: RestrictedClientD
     const scope: OdooScope = FACADE_SCOPE;
     const outcome = await executeOdoo(
       { scope, ...req },
-      { client, entityRefBus: deps.entityRefBus, ...(deps.responseCache ? { responseCache: deps.responseCache } : {}) },
+      {
+        client,
+        entityRefBus: deps.entityRefBus,
+        accountingFilter: deps.accountingFilter,
+        ...(deps.responseCache ? { responseCache: deps.responseCache } : {}),
+      },
     );
     if (!outcome.ok) throw new OdooRequestNotAllowedError(outcome.error);
     return outcome.result;

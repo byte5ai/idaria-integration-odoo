@@ -4,6 +4,7 @@ import { EntityRefBus } from '@idaria/plugin-api';
 import { executeOdoo } from '@idaria/integration-odoo';
 import type { OdooClient } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
+import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
 
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
@@ -28,7 +29,7 @@ describe('executeOdoo', () => {
         positionalArgs: [],
         kwargs: {},
       },
-      { client: stubClient(() => []), entityRefBus: bus },
+      { client: stubClient(() => []), entityRefBus: bus, accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, false);
     if (!outcome.ok) assert.equal(outcome.error.kind, 'method_not_allowed');
@@ -44,7 +45,7 @@ describe('executeOdoo', () => {
         positionalArgs: [],
         kwargs: {},
       },
-      { client: stubClient(() => []), entityRefBus: bus },
+      { client: stubClient(() => []), entityRefBus: bus, accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, false);
     if (!outcome.ok) assert.equal(outcome.error.kind, 'model_not_allowed');
@@ -60,7 +61,7 @@ describe('executeOdoo', () => {
         positionalArgs: [],
         kwargs: { fields: ['name', 'wage'] },
       },
-      { client: stubClient(() => []), entityRefBus: bus },
+      { client: stubClient(() => []), entityRefBus: bus, accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, false);
     if (!outcome.ok) {
@@ -79,7 +80,7 @@ describe('executeOdoo', () => {
         positionalArgs: [],
         kwargs: { fields: ['contract_id.wage'] },
       },
-      { client: stubClient(() => []), entityRefBus: bus },
+      { client: stubClient(() => []), entityRefBus: bus, accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, false);
     if (!outcome.ok) assert.equal(outcome.error.kind, 'hr_red_line_field');
@@ -106,7 +107,7 @@ describe('executeOdoo', () => {
         positionalArgs: [],
         kwargs: { fields: ['name', 'department_id'] },
       },
-      { client, entityRefBus: bus },
+      { client, entityRefBus: bus, accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, true);
     if (outcome.ok) {
@@ -131,7 +132,7 @@ describe('executeOdoo', () => {
           positionalArgs: [],
           kwargs: {},
         },
-        { client, entityRefBus: bus },
+        { client, entityRefBus: bus, accountingFilter: NO_ACCOUNTING_FILTER },
       );
     });
     const refs = collection.drain();

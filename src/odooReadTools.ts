@@ -23,6 +23,7 @@
 
 import { z } from 'zod';
 
+import { FILTER_UNAVAILABLE_TEXT, type AccountingFilter } from './accountingExclusions.js';
 import { OdooClientError, type OdooClient, type OdooServerVersion } from './odooClient.js';
 import {
   ALLOWED_METHODS,
@@ -44,6 +45,7 @@ export interface OdooReadToolDeps {
   client: OdooClient;
   entityRefBus: EntityRefBus;
   responseCache?: OdooResponseCache;
+  accountingFilter?: AccountingFilter;
 }
 
 // ---------------------------------------------------------------------------
@@ -98,11 +100,16 @@ async function runRead(
           return {
             ok: false,
             message: `Error: hr_red_line_field — field \`${outcome.error.field}\` is server-side blocked (wages, tax IDs, bank/private contact data). Not retrievable.`,
-          };        case 'field_not_allowed':
+          };
+        case 'field_not_allowed':
           return {
             ok: false,
             message: `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here.`,
           };
+        case 'domain_not_allowed':
+          return { ok: false, message: `Error: domain_not_allowed — ${outcome.error.model}: ${outcome.error.reason}.` };
+        case 'filter_unavailable':
+          return { ok: false, message: FILTER_UNAVAILABLE_TEXT(outcome.error.model) };
       }
     }
     return { ok: true, result: (outcome as { result: unknown }).result };

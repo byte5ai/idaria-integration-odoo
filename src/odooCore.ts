@@ -2,6 +2,7 @@ import type { OdooClient } from './odooClient.js';
 import type { EntityRefBus } from './kernel-types.js';
 import { extractOdooEntityRefs } from './odooEntityExtractor.js';
 import { isCacheable, type OdooResponseCache } from './odooResponseCache.js';
+import { EXCLUDING_MODELS, type AccountingFilter, type DomainTerm } from './accountingExclusions.js';
 import {
   MAIL_MESSAGE_ALLOWED_FIELDS,
   MAIL_MESSAGE_MODEL,
@@ -221,7 +222,8 @@ export type OdooCoreError =
   | { kind: 'model_not_allowed'; model: string; scope: OdooScope }
   | { kind: 'hr_red_line_field'; field: string }
   | { kind: 'field_not_allowed'; model: string; field: string }
-  | { kind: 'domain_not_allowed'; model: string; reason: string };
+  | { kind: 'domain_not_allowed'; model: string; reason: string }
+  | { kind: 'filter_unavailable'; model: string };
 
 export interface OdooExecuteArgs {
   scope: OdooScope;
@@ -242,6 +244,10 @@ export async function executeOdoo(
     client: OdooClient;
     entityRefBus: EntityRefBus;
     responseCache?: OdooResponseCache;
+    /** Payroll and private contacts out of the accounting scope
+     *  (`accountingExclusions.ts`). Without it, an accounting read of an
+     *  {@link EXCLUDING_MODELS} model is refused. */
+    accountingFilter?: AccountingFilter;
   },
 ): Promise<{ ok: true; result: unknown } | { ok: false; error: OdooCoreError }> {
   if (!ALLOWED_METHODS.has(args.method)) {
@@ -274,6 +280,11 @@ export async function executeOdoo(
   if (args.scope === 'accounting' && args.method !== 'fields_get') {
     const refusal = await refusedAccountingPath(args, deps);
     if (refusal !== undefined) return { ok: false, error: refusal };
+    if (EXCLUDING_MODELS.has(args.model)) {
+      const filtered = await withAccountingFilter(args, deps);
+      if ('error' in filtered) return { ok: false, error: filtered.error };
+      args = filtered.request;
+    }
   }
   // Internal log notes only: the plugin adds the note pin and filters rows.
   let noteFilter: ((result: unknown) => unknown) | undefined;
@@ -695,14 +706,79 @@ function accountingShape(args: OdooExecuteArgs): AccountingShape {
 }
 
 /**
+ * The request with the accounting filter's conditions in front of each of its
+ * domains (keyword `domain`, Odoo 16 `args`, positional), or, for `read`,
+ * with its ids narrowed to the records the conditions keep. Conditions first:
+ * an operator of the caller's domain cannot take them as its operand.
+ */
+async function withAccountingFilter(
+  args: OdooExecuteArgs,
+  deps: { client: OdooClient; accountingFilter?: AccountingFilter },
+): Promise<{ readonly request: OdooExecuteArgs } | { readonly error: OdooCoreError }> {
+  const unavailable = { error: { kind: 'filter_unavailable', model: args.model } } as const;
+  if (deps.accountingFilter === undefined) return unavailable;
+  let pins: readonly DomainTerm[] | undefined;
+  try {
+    pins = await deps.accountingFilter.pinsFor(args.model);
+  } catch {
+    return unavailable;
+  }
+  if (pins === undefined || pins.length === 0) return { request: args };
+  const terms = pins.map(([field, operator, value]) => [field, operator, Array.isArray(value) ? [...value] : value]);
+  if (args.method === 'read') {
+    if ('ids' in args.kwargs) {
+      return { error: { kind: 'domain_not_allowed', model: args.model, reason: 'pass the ids of read as its first argument' } };
+    }
+    const raw = args.positionalArgs[0];
+    const ids = typeof raw === 'number' ? [raw] : raw;
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'number' && Number.isInteger(id) && id > 0)) {
+      return { error: { kind: 'domain_not_allowed', model: args.model, reason: 'the first argument of read must be a list of record ids' } };
+    }
+    const kept = await deps.client.execute({
+      model: args.model,
+      method: 'search',
+      positionalArgs: [[['id', 'in', ids], ...terms]],
+      kwargs: { context: { active_test: false } },
+    });
+    const keep = new Set(Array.isArray(kept) ? kept : []);
+    return { request: { ...args, positionalArgs: [ids.filter((id) => keep.has(id)), ...args.positionalArgs.slice(1)] } };
+  }
+  const pinned = (domain: unknown): unknown[] => [...terms, ...(domain as unknown[])];
+  const kwargs = { ...args.kwargs };
+  let positionalArgs = [...args.positionalArgs];
+  let placed = false;
+  for (const key of ['domain', 'args']) {
+    if (key in kwargs) {
+      kwargs[key] = pinned(kwargs[key]);
+      placed = true;
+    }
+  }
+  if (positionalArgs.length > 0) {
+    positionalArgs[0] = pinned(positionalArgs[0]);
+    placed = true;
+  }
+  if (!placed) positionalArgs = [terms];
+  return { request: { ...args, kwargs, positionalArgs } };
+}
+
+/**
+ * x2many relations a path may follow into a model the accounting filter
+ * narrows: the lines of a journal entry the filter kept. Any other x2many
+ * path into such a model would reach records the filter leaves out.
+ */
+const FILTERED_X2MANY_KEEP: ReadonlySet<string> = new Set(['account.move.line_ids', 'account.move.invoice_line_ids']);
+
+/**
  * ADR 0424 — the accounting scope reads no personnel data behind a relation.
  * Each dotted path is followed through the models its relations point to
  * (`fields_get`, response-cached): a path may run through accounting models
  * freely; once it reaches a model outside the accounting scope it may only
  * name who that is (`id`, `name`, `display_name`). A request outside the
  * accepted shape ({@link accountingShape}: allow-listed operators only, so no
- * sub-domain), a relation that cannot be resolved, and a field named like
- * private or personnel data are refused. Returns the first refusal.
+ * sub-domain), a relation that cannot be resolved, an x2many relation into a
+ * model the accounting filter narrows (but a journal entry's own lines), and a
+ * field named like private or personnel data are refused. Returns the first
+ * refusal.
  */
 async function refusedAccountingPath(
   args: OdooExecuteArgs,
@@ -744,6 +820,14 @@ async function refusedAccountingPath(
           ? ((field as Record<string, unknown>)['relation'] as string)
           : undefined;
       if (relation === undefined) return refuse(raw);
+      const type = (field as Record<string, unknown>)['type'];
+      if (
+        (type === 'one2many' || type === 'many2many') &&
+        EXCLUDING_MODELS.has(relation) &&
+        !FILTERED_X2MANY_KEEP.has(`${model}.${segments[i] ?? ''}`)
+      ) {
+        return refuse(raw);
+      }
       if (!ALLOWED_MODELS.accounting.has(relation)) {
         const rest = segments.slice(i + 1);
         if (rest.length === 1 && OUTSIDE_SCOPE_KEEP.has(rest[0] ?? '')) break;

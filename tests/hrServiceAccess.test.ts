@@ -21,6 +21,7 @@ import {
   type OdooClient,
 } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
+import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
 
 const caller = (pluginId: string) => ({ agentId: pluginId, pluginId });
 const bus = (): EntityRefBus => new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
@@ -76,7 +77,7 @@ const request = (model: string, method = 'search_read', kwargs: Record<string, u
 
 function forOther(client: OdooClient) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return resolvePerCallerService(odooClientService(client, { entityRefBus: bus() }), caller('@acme/reports')) as any;
+  return resolvePerCallerService(odooClientService(client, { entityRefBus: bus(), accountingFilter: NO_ACCOUNTING_FILTER }), caller('@acme/reports')) as any;
 }
 
 describe('HR models', () => {
@@ -93,7 +94,7 @@ describe('HR models', () => {
 describe('odoo.client for the HR plugin', () => {
   it('is the full client', () => {
     const { client } = recordingClient();
-    assert.equal(resolvePerCallerService(odooClientService(client, { entityRefBus: bus() }), caller(HR_PLUGIN_ID)), client);
+    assert.equal(resolvePerCallerService(odooClientService(client, { entityRefBus: bus(), accountingFilter: NO_ACCOUNTING_FILTER }), caller(HR_PLUGIN_ID)), client);
   });
 });
 

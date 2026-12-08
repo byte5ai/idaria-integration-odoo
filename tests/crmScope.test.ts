@@ -12,6 +12,7 @@ import {
 } from '@idaria/integration-odoo';
 import type { OdooClient } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
+import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
 
 // integration-odoo 0.9.0, ADR 0421: the CRM scope. Overlapping scopes must
 // leave accounting/HR exactly as they were; `res.users` is name-only; the
@@ -65,7 +66,7 @@ describe('CRM scope — models and overlap', () => {
     for (const scope of ['accounting', 'crm'] as const) {
       const outcome = await executeOdoo(
         { scope, model: 'res.partner', method: 'search_read', positionalArgs: [[]], kwargs: { fields: ['name'] } },
-        { client: stubClient(() => [{ id: 1, name: 'ACME' }]), entityRefBus: newBus() },
+        { client: stubClient(() => [{ id: 1, name: 'ACME' }]), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.equal(outcome.ok, true, scope);
     }
@@ -76,7 +77,7 @@ describe('CRM scope — models and overlap', () => {
       const calls: Call[] = [];
       const outcome = await executeOdoo(
         { scope: 'crm', model: 'crm.lead', method, positionalArgs: [[1]], kwargs: {} },
-        { client: stubClient(() => true, calls), entityRefBus: newBus() },
+        { client: stubClient(() => true, calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.equal(outcome.ok, false, method);
       if (!outcome.ok) assert.equal(outcome.error.kind, 'method_not_allowed');
@@ -87,7 +88,7 @@ describe('CRM scope — models and overlap', () => {
   it('keeps accounting/HR scopes closed to CRM models', async () => {
     const outcome = await executeOdoo(
       { scope: 'accounting', model: 'crm.lead', method: 'search_read', positionalArgs: [[]], kwargs: {} },
-      { client: stubClient(() => []), entityRefBus: newBus() },
+      { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, false);
     if (!outcome.ok) assert.equal(outcome.error.kind, 'model_not_allowed');
@@ -99,7 +100,7 @@ describe('CRM scope — res.users is name-only', () => {
     const calls: Call[] = [];
     const outcome = await executeOdoo(
       { scope: 'crm', model: 'res.users', method, positionalArgs, kwargs },
-      { client: stubClient(() => result, calls), entityRefBus: newBus() },
+      { client: stubClient(() => result, calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     return { outcome, calls };
   };
@@ -146,7 +147,7 @@ describe('CRM scope — no way past a user name through a relation', () => {
       const calls: Call[] = [];
       const outcome = await executeOdoo(
         { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', 'x']]], kwargs: {} },
-        { client: stubClient(() => 0, calls), entityRefBus: newBus() },
+        { client: stubClient(() => 0, calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.equal(outcome.ok, false, field);
       if (!outcome.ok) assert.equal(outcome.error.kind, 'field_not_allowed');
@@ -158,7 +159,7 @@ describe('CRM scope — no way past a user name through a relation', () => {
     for (const field of ['user_id.name', 'user_id.display_name', 'user_id']) {
       const outcome = await executeOdoo(
         { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', 'x']]], kwargs: {} },
-        { client: stubClient(() => 0), entityRefBus: newBus() },
+        { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.equal(outcome.ok, true, field);
     }
@@ -170,12 +171,12 @@ describe('CRM scope — no way past a user name through a relation', () => {
     );
     const byName = await executeOdoo(
       { scope: 'accounting', model: 'account.move', method: 'search_count', positionalArgs: [[['invoice_user_id.name', '=', 'x']]], kwargs: {} },
-      { client, entityRefBus: newBus() },
+      { client, entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(byName.ok, true);
     const beyond = await executeOdoo(
       { scope: 'accounting', model: 'account.move', method: 'search_count', positionalArgs: [[['invoice_user_id.login', '=', 'x']]], kwargs: {} },
-      { client, entityRefBus: newBus() },
+      { client, entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(beyond.ok, false);
   });
@@ -347,14 +348,14 @@ describe('CRM scope — mail.message gives internal log notes of crm.lead only (
     for (const scope of ['accounting', 'hr'] as const) {
       const outcome = await executeOdoo(
         { scope, model: 'mail.message', method: 'search_read', positionalArgs: [PIN], kwargs: { fields: ['body'] } },
-        { client: stubClient(() => []), entityRefBus: newBus() },
+        { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.equal(outcome.ok, false, scope);
     }
   });
 
   it('odoo_execute explains a refusal with the pin it needs', async () => {
-    const tool = createOdooExecuteTool('crm', { client: stubClient(() => []), entityRefBus: newBus() });
+    const tool = createOdooExecuteTool('crm', { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
     const answer = await tool.handle({ model: 'mail.message', method: 'search_read', positional_args: [[]], kwargs: { fields: ['body'] } });
     assert.match(answer, /domain_not_allowed/);
     assert.match(answer, /'model', '=', 'crm\.lead'/);
@@ -375,7 +376,7 @@ describe('CRM scope — mail.message gives internal log notes of crm.lead only (
 describe('CRM scope — tools and schema', () => {
   it('odoo_query (main connection) does not route into the CRM scope', async () => {
     const calls: Call[] = [];
-    const handler = createOdooQueryHandler({ client: stubClient(() => [], calls), entityRefBus: newBus() });
+    const handler = createOdooQueryHandler({ client: stubClient(() => [], calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
     const answer = await handler({ model: 'crm.lead' });
     assert.match(answer, /model_not_allowed/);
     assert.equal(calls.length, 0);
@@ -383,7 +384,7 @@ describe('CRM scope — tools and schema', () => {
   });
 
   it('the CRM odoo_execute annotates contact fields as PII', () => {
-    const tool = createOdooExecuteTool('crm', { client: stubClient(() => []), entityRefBus: newBus() });
+    const tool = createOdooExecuteTool('crm', { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
     const paths = (tool.piiFields ?? []).map((f) => `${f.path}:${f.type ?? 'PERSON'}`);
     for (const expected of [
       '[].partner_id:PERSON',
@@ -421,7 +422,7 @@ describe('CRM scope — tools and schema', () => {
   });
 
   it('schema without the CRM connection lists no CRM-only model', () => {
-    const svc = createOdooSchemaService({ client: stubClient(() => ({})), entityRefBus: newBus(), genericReadEnabled: false });
+    const svc = createOdooSchemaService({ client: stubClient(() => ({})), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER, genericReadEnabled: false });
     const models = svc.listModels().map((m) => m.model);
     assert.ok(!models.includes('crm.lead'));
     assert.ok(!models.includes('res.users'));
@@ -432,9 +433,9 @@ describe('CRM scope — tools and schema', () => {
     const crmCalls: Call[] = [];
     const svc = createOdooSchemaService({
       client: stubClient(() => ({ name: { type: 'char' } }), mainCalls),
-      entityRefBus: newBus(),
+      entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER,
       genericReadEnabled: true,
-      crm: { client: stubClient(() => ({ name: { type: 'char' } }), crmCalls), entityRefBus: newBus() },
+      crm: { client: stubClient(() => ({ name: { type: 'char' } }), crmCalls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     });
     const models = svc.listModels();
     const names = models.map((m) => m.model);
@@ -451,7 +452,7 @@ describe('CRM scope — tools and schema', () => {
 
 describe('odoo_execute PII declarations (privacy P3, P5)', () => {
   const declared = (scope: 'accounting' | 'hr') =>
-    (createOdooExecuteTool(scope, { client: stubClient(() => []), entityRefBus: newBus() }).piiFields ?? []).map(
+    (createOdooExecuteTool(scope, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER }).piiFields ?? []).map(
       (f) => `${f.path}:${f.type ?? 'PERSON'}`,
     );
 
@@ -505,7 +506,7 @@ describe('HR red line: attendance PIN and badge barcode (F11)', () => {
       const calls: Call[] = [];
       const outcome = await executeOdoo(
         { scope: 'hr', model: 'hr.employee', method: 'search_read', positionalArgs: [[]], kwargs: { fields: ['name', field] } },
-        { client: stubClient(() => [], calls), entityRefBus: newBus() },
+        { client: stubClient(() => [], calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.equal(outcome.ok, false, field);
       if (!outcome.ok) assert.equal(outcome.error.kind, 'hr_red_line_field');
@@ -513,7 +514,7 @@ describe('HR red line: attendance PIN and badge barcode (F11)', () => {
     }
     const outcome = await executeOdoo(
       { scope: 'hr', model: 'hr.employee', method: 'read', positionalArgs: [[1]], kwargs: {} },
-      { client: stubClient(() => [{ id: 1, name: 'Max', pin: '4711', barcode: '0815' }]), entityRefBus: newBus() },
+      { client: stubClient(() => [{ id: 1, name: 'Max', pin: '4711', barcode: '0815' }]), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
     );
     assert.equal(outcome.ok, true);
     if (outcome.ok) assert.deepEqual(outcome.result, [{ id: 1, name: 'Max' }]);
