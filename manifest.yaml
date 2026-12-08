@@ -76,8 +76,9 @@ setup:
       > off by default — enable and key them only if you need commercial-register
       > lookups.
 
-      **Accounting scope.** Payroll accounts and journals, timesheet lines and
-      private employee contacts are not part of the accounting scope; set the
+      **Accounting scope.** Payroll accounts and journals, timesheet lines,
+      payments to and from employees and private employee contacts are not
+      part of the accounting scope; set the
       payroll account and journal codes below. On Odoo 17 and later the private
       address belongs to the employee. Contacts that served as an employee's
       private address before an upgrade to Odoo 17 are not recognised as such:
@@ -107,8 +108,9 @@ setup:
       > NorthData) sind standardmäßig aus — nur aktivieren und keyen, wenn du
       > Handelsregister-Lookups brauchst.
 
-      **Buchhaltungsumfang.** Lohnkonten und -journale, Stundenzettel-Zeilen und
-      private Mitarbeiterkontakte gehören nicht zum Buchhaltungsumfang; trag
+      **Buchhaltungsumfang.** Lohnkonten und -journale, Stundenzettel-Zeilen,
+      Zahlungen an und von Mitarbeitern und private Mitarbeiterkontakte gehören
+      nicht zum Buchhaltungsumfang; trag
       unten die Codes der Lohnkonten und -journale ein. Ab Odoo 17 gehört die
       Privatadresse zum Mitarbeiter. Kontakte, die vor einem Upgrade auf Odoo 17
       als Privatadresse eines Mitarbeiters dienten, werden nicht als solche

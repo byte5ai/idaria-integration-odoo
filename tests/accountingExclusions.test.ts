@@ -61,9 +61,28 @@ const JOURNALS = [
 ];
 
 /** What the fake Odoo answers for the filter's own lookups. */
-function odooAnswers(opts: { moves?: number[]; privates?: number[]; homes?: unknown; homeOnly?: number[]; hrInstalled?: number | Error; analyticItem?: string; timesheets?: boolean } = {}) {
+function odooAnswers(opts: {
+  moves?: number[];
+  privates?: number[];
+  homes?: unknown;
+  homeOnly?: number[];
+  hrInstalled?: number | Error;
+  analyticItem?: string;
+  timesheets?: boolean;
+  moneyJournals?: number[];
+  workContacts?: number[];
+  userPartners?: number[];
+} = {}) {
   return (req: Sent): unknown => {
     const domain = JSON.stringify(req.positionalArgs[0] ?? []);
+    if (req.model === 'account.journal' && req.method === 'search') return opts.moneyJournals ?? [];
+    if (req.model === 'hr.employee' && req.method === 'fields_get') {
+      return opts.workContacts ? { work_contact_id: { type: 'many2one', relation: 'res.partner' } } : {};
+    }
+    if (req.model === 'hr.employee' && domain.includes('work_contact_id')) {
+      return (opts.workContacts ?? []).map((id, i) => ({ id: i + 1, work_contact_id: [id, 'Erika Musterfrau'] }));
+    }
+    if (req.model === 'res.partner' && domain.includes('employee_ids')) return opts.userPartners ?? [];
     if (req.model === 'account.analytic.line' && req.method === 'fields_get') {
       return {
         [opts.analyticItem ?? 'move_line_id']: { type: 'many2one', relation: 'account.move.line' },
@@ -161,7 +180,8 @@ describe('the accounting filter', () => {
     assert.equal(await filter.pinsFor('res.currency'), undefined);
     const moves = sent.find((s) => s.model === 'account.move');
     assert.deepEqual(moves?.positionalArgs[0], ['|', ['journal_id', 'in', [11]], ['line_ids.account_id', 'in', [1, 3, 4]]]);
-    assert.equal(sent.some((s) => s.model === 'hr.employee' || s.model === 'res.partner'), false);
+    // Odoo 17: no private-partner lookup (the private address is the employee's).
+    assert.equal(sent.some((s) => s.model === 'res.partner' && JSON.stringify(s.positionalArgs).includes('private')), false);
   });
 
   it('recognises payroll accounts and journals by name when none are configured, not a Kraftwagen or Lohnfertigung', async () => {
@@ -188,9 +208,9 @@ describe('the accounting filter', () => {
     const { client, sent } = fakeOdoo(odooAnswers(), '16.0');
     const filter = new AccountingExclusions({ client, settings: parsePayrollSettings({ accounts: '4120', journals: 'LOHN' }) });
     assert.deepEqual(await filter.pinsFor('res.partner'), [['id', 'not in', [50, 51]]]);
-    const only = sent.find((s) => s.model === 'res.partner' && JSON.stringify(s.positionalArgs).includes('user_ids'));
+    const only = sent.find((s) => s.model === 'res.partner' && JSON.stringify(s.positionalArgs).includes('is_company'));
     assert.deepEqual(only?.positionalArgs[0], [['id', 'in', [51, 52]], ['user_ids', '=', false], ['is_company', '=', false]]);
-    for (const s of sent.filter((x) => x.model === 'res.partner' || x.model === 'hr.employee')) {
+    for (const s of sent.filter((x) => (x.model === 'res.partner' || x.model === 'hr.employee') && x.method !== 'fields_get')) {
       assert.deepEqual(s.kwargs['context'], { active_test: false }, 'archived records count as well');
     }
     assert.deepEqual(await filter.pinsFor('account.payment'), [
@@ -243,6 +263,37 @@ describe('the accounting filter', () => {
     const v16 = new AccountingExclusions({ client: fakeOdoo(odooAnswers(), '16.0').client, settings });
     const pins = await v16.pinsFor('account.move.line');
     assert.deepEqual(pins?.slice(-2), [['partner_id', 'not in', [50, 51]], ['move_id.partner_id', 'not in', [50, 51]]]);
+  });
+
+  it('leaves out entries in bank and cash journals that name an employee\'s work contact', async () => {
+    const settings = parsePayrollSettings({ accounts: '4120', journals: 'LOHN' });
+    const { client, sent } = fakeOdoo(odooAnswers({ moneyJournals: [20, 21], workContacts: [60, 61], userPartners: [61, 62] }));
+    const filter = new AccountingExclusions({ client, settings });
+    assert.deepEqual((await filter.pinsFor('account.payment'))?.[0], ['move_id', 'not in', [100, 101]]);
+    const moves = sent.find((s) => s.model === 'account.move' && s.method === 'search');
+    assert.deepEqual(moves?.positionalArgs[0], [
+      '|',
+      '|',
+      ['journal_id', 'in', [11]],
+      ['line_ids.account_id', 'in', [1, 3, 4]],
+      '&',
+      ['journal_id', 'in', [20, 21]],
+      '|',
+      ['partner_id', 'in', [60, 61, 62]],
+      ['line_ids.partner_id', 'in', [60, 61, 62]],
+    ]);
+    const journals = sent.find((s) => s.model === 'account.journal' && s.method === 'search');
+    assert.deepEqual(journals?.positionalArgs[0], [['type', 'in', ['bank', 'cash']]]);
+    assert.deepEqual(journals?.kwargs['context'], { active_test: false });
+  });
+
+  it('without the HR app there are no employee contacts to leave out', async () => {
+    const settings = parsePayrollSettings({ accounts: '4120', journals: 'LOHN' });
+    const { client, sent } = fakeOdoo(odooAnswers({ hrInstalled: 0, moneyJournals: [20], workContacts: [60], userPartners: [61] }));
+    await new AccountingExclusions({ client, settings }).pinsFor('account.move');
+    const moves = sent.find((s) => s.model === 'account.move' && s.method === 'search');
+    assert.doesNotMatch(JSON.stringify(moves?.positionalArgs), /partner_id/);
+    assert.equal(sent.some((s) => s.model === 'hr.employee'), false);
   });
 
   it('leaves timesheet lines (analytic lines with an employee) out when timesheets are installed', async () => {

@@ -238,6 +238,10 @@ interface Structure {
   readonly privatePartners: boolean;
   /** Whether the HR app is installed (`hr.employee` exists). */
   readonly employees: boolean;
+  /** Whether an employee names its work contact (`work_contact_id`, Odoo 17+). */
+  readonly workContactField: boolean;
+  /** Bank and cash journals: where payments to and from employees are booked. */
+  readonly moneyJournals: readonly number[];
   /** The analytic line's field for its journal item, from the schema. */
   readonly analyticItemField: string | undefined;
   /** Whether analytic lines name an employee (timesheets installed). */
@@ -359,11 +363,19 @@ export class AccountingExclusions implements AccountingFilter {
     this.onUnmatched?.({ accounts: accounts.unmatched, journals: journals.unmatched });
     // An unknown version is treated as an old one: more is left out, not less.
     const privatePartners = major === undefined || major <= 16;
+    const employees = await this.modelExists('hr.employee');
     return {
       accounts: accounts.ids,
       journals: journals.ids,
       privatePartners,
-      employees: privatePartners && (await this.modelExists('hr.employee')),
+      employees,
+      workContactField: employees && (await this.hasField('hr.employee', 'work_contact_id', 'res.partner')),
+      moneyJournals: idsOf(await this.client.execute({
+        model: 'account.journal',
+        method: 'search',
+        positionalArgs: [[['type', 'in', ['bank', 'cash']]]],
+        kwargs: { ...ALL_RECORDS },
+      })),
       analyticItemField: analytic.itemField,
       analyticEmployee: analytic.employee,
     };
@@ -385,6 +397,13 @@ export class AccountingExclusions implements AccountingFilter {
     const relationOf = (name: string): unknown => ((fields as Record<string, unknown>)[name] as { relation?: unknown } | undefined)?.relation;
     const itemField = ['move_line_id', 'move_id'].find((name) => relationOf(name) === 'account.move.line');
     return { itemField, employee: relationOf('employee_id') === 'hr.employee' };
+  }
+
+  /** Whether `model` has `field`, a many2one to `relation`, from the schema. */
+  private async hasField(model: string, field: string, relation: string): Promise<boolean> {
+    const fields = await this.client.execute({ model, method: 'fields_get', positionalArgs: [], kwargs: { attributes: ['type', 'relation'] } });
+    if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) throw new Error('unexpected Odoo answer');
+    return ((fields as Record<string, unknown>)[field] as { relation?: unknown } | undefined)?.relation === relation;
   }
 
   /** Whether `model` is installed, from `ir.model`: no guessing from an error text. */
@@ -462,15 +481,51 @@ export class AccountingExclusions implements AccountingFilter {
   /** Journal entries in a payroll journal or with a line on a payroll account. */
   private payrollMoves(): Promise<readonly number[]> {
     return this.shared('moves', async () => {
-      const { accounts, journals } = await this.currentStructure();
-      const terms: DomainTerm[] = [];
-      if (journals.length > 0) terms.push(['journal_id', 'in', [...journals]]);
-      if (accounts.length > 0) terms.push(['line_ids.account_id', 'in', [...accounts]]);
-      if (terms.length === 0) return [];
-      return idsOf(
-        await this.client.execute({ model: 'account.move', method: 'search', positionalArgs: [anyOf(terms)], kwargs: {} }),
-      );
+      const structure = await this.currentStructure();
+      const { accounts, journals, moneyJournals } = structure;
+      // Each entry is one domain expression; they are joined by `|`.
+      const expressions: unknown[][] = [];
+      if (journals.length > 0) expressions.push([['journal_id', 'in', [...journals]]]);
+      if (accounts.length > 0) expressions.push([['line_ids.account_id', 'in', [...accounts]]]);
+      // Payments to and from employees (net pay, reimbursements): entries in
+      // a bank or cash journal that name an employee's work contact.
+      const contacts = await this.employeeContacts(structure);
+      if (contacts.length > 0 && moneyJournals.length > 0) {
+        expressions.push([
+          '&',
+          ['journal_id', 'in', [...moneyJournals]],
+          '|',
+          ['partner_id', 'in', [...contacts]],
+          ['line_ids.partner_id', 'in', [...contacts]],
+        ]);
+      }
+      if (expressions.length === 0) return [];
+      const domain = [...expressions.slice(1).map(() => '|'), ...expressions.flat()];
+      return idsOf(await this.client.execute({ model: 'account.move', method: 'search', positionalArgs: [domain], kwargs: {} }));
     });
+  }
+
+  /**
+   * The partners that stand for employees: their work contacts (Odoo 17+)
+   * and the partners of their users. Archived employees count as well.
+   */
+  private async employeeContacts(structure: Structure): Promise<readonly number[]> {
+    if (!structure.employees) return [];
+    const ids = new Set<number>();
+    if (structure.workContactField) {
+      for (const row of await this.search('hr.employee', [['work_contact_id', '!=', false]], ['work_contact_id'])) {
+        const value = row['work_contact_id'];
+        if (Array.isArray(value) && typeof value[0] === 'number') ids.add(value[0]);
+      }
+    }
+    const ofUsers = await this.client.execute({
+      model: 'res.partner',
+      method: 'search',
+      positionalArgs: [[['user_ids.employee_ids', '!=', false]]],
+      kwargs: { ...ALL_RECORDS },
+    });
+    for (const id of idsOf(ofUsers)) ids.add(id);
+    return [...ids].sort((a, b) => a - b);
   }
 
   /** Odoo 16 and older: private contacts, and employee home addresses that serve as nothing else. */

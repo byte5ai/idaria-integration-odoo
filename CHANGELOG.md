@@ -15,6 +15,7 @@ Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 04
 - On a record named only by who it is, a domain filters on `name` (or `id`), not on `display_name`, which searches further fields on some models.
 - The accounting scope leaves out journal items of an entry with a private employee contact, also when the item names another partner. The analytic line's journal item field is read from the schema.
 - Timesheet lines (analytic lines that name an employee) are not part of the accounting scope; HR reads them through `@idaria/agent-odoo-hr`.
+- Payments to and from employees are not part of the accounting scope: entries in a bank or cash journal that name an employee's work contact (Odoo 17+) or the partner of an employee's user, with their items and payments.
 - The accounting scope neither names nor returns totals Odoo computes over every journal item: a partner's `credit`, `debit` and `total_*` fields and a cost centre's `balance`, `debit` and `credit`. Sums come from `read_group` over the items the scope reads.
 - Setup guide and README: on Odoo 17 and later, contacts that served as an employee's private address before the upgrade are not recognised as such; archive them.
 - Analytic lines of a journal item in a payroll entry are left out of the accounting scope whatever their account.
