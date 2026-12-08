@@ -32,13 +32,33 @@ interface Sent {
   kwargs: Record<string, unknown>;
 }
 
+/** What `fields_get` answers per model: the relations a path follows. */
+const SCHEMA: Record<string, Record<string, { type: string; relation?: string }>> = {
+  'account.move': { name: { type: 'char' }, invoice_user_id: { type: 'many2one', relation: 'res.users' }, partner_id: { type: 'many2one', relation: 'res.partner' } },
+  'account.move.line': { name: { type: 'char' }, move_id: { type: 'many2one', relation: 'account.move' }, expense_id: { type: 'many2one', relation: 'hr.expense' } },
+  'account.analytic.line': { unit_amount: { type: 'float' }, employee_id: { type: 'many2one', relation: 'hr.employee' }, user_id: { type: 'many2one', relation: 'res.users' } },
+  'res.partner': { name: { type: 'char' }, employee_ids: { type: 'one2many', relation: 'hr.employee' }, user_id: { type: 'many2one', relation: 'res.users' } },
+  'hr.employee': { name: { type: 'char' }, wage: { type: 'monetary' }, gender: { type: 'selection' } },
+  'hr.payslip': { name: { type: 'char' }, net_wage: { type: 'monetary' } },
+};
+
+/** Schema reads the facade or the path check made, by model. */
+function schemaCalls(sent: Sent[]): string[] {
+  return sent.filter((s) => s.method === 'fields_get').map((s) => s.model);
+}
+
+/** Record reads that reached Odoo (schema reads left out). */
+function recordCalls(sent: Sent[]): Sent[] {
+  return sent.filter((s) => s.method !== 'fields_get');
+}
+
 function recordingClient(): { client: OdooClient; sent: Sent[] } {
   const sent: Sent[] = [];
   const client = {
     apiKey: 'secret-key',
     execute: async (req: Sent) => {
       sent.push(req);
-      return req.method === 'fields_get' ? { name: { type: 'char' }, wage: { type: 'monetary' } } : [{ id: 1, name: 'x' }];
+      return req.method === 'fields_get' ? (SCHEMA[req.model] ?? {}) : [{ id: 1, name: 'x' }];
     },
     executeOnce: async () => 'raw',
     version: async () => ({ server_version: '17.0' }),
@@ -110,12 +130,14 @@ describe('odoo.client for any other consumer', () => {
     assert.deepEqual(sent, []);
   });
 
-  it('passes the schema of a whitelisted HR model, red lines stripped', async () => {
+  it('passes the schema of any model, red lines stripped, no records', async () => {
     const { client, sent } = recordingClient();
-    const fields = (await forOther(client).execute(request('hr.employee', 'fields_get', {}, []))) as Record<string, unknown>;
-    assert.deepEqual(sent.map((s) => s.model), ['hr.employee']);
-    assert.ok('name' in fields && !('wage' in fields));
-    await assert.rejects(forOther(client).execute(request('hr.payslip', 'fields_get', {}, [])), HrModelNotAvailableError);
+    const employee = (await forOther(client).execute(request('hr.employee', 'fields_get', {}, []))) as Record<string, unknown>;
+    assert.ok('name' in employee && !('wage' in employee));
+    const payslip = (await forOther(client).execute(request('hr.payslip', 'fields_get', { attributes: ['type', 'relation'] }, []))) as Record<string, unknown>;
+    assert.ok('name' in payslip);
+    assert.deepEqual(schemaCalls(sent), ['hr.employee', 'hr.payslip']);
+    assert.deepEqual(recordCalls(sent), []);
   });
 
   it('refuses everything outside the allow-list: web_*, chatter, attachments, users, other models', async () => {
@@ -138,24 +160,45 @@ describe('odoo.client for any other consumer', () => {
     assert.deepEqual(sent, []);
   });
 
-  it('refuses personnel paths behind an accounting model', async () => {
+  it('follows a path by the model its relation points to, and stops outside the accounting scope at who it is', async () => {
     const { client, sent } = recordingClient();
     const refused = [
       request('account.analytic.line', 'search_count', {}, [[['employee_id.wage', '>', 5000]]]),
       request('account.analytic.line', 'search_read', { fields: ['employee_id.private_email'] }),
       request('res.partner', 'search_read', { fields: ['name'] }, [[['employee_ids.department_id', '=', 3]]]),
       request('res.partner', 'search_read', { fields: ['name', 'private_street'] }),
-      request('account.move.line', 'read_group', {}, [[], ['balance:sum'], ['employee_id.birthday']]),
-      request('res.partner', 'search_read', { fields: ['name'], order: 'employee_ids.km_home_work desc' }),
+      request('account.move.line', 'read_group', {}, [[], ['balance:sum'], ['expense_id.employee_id']]),
+      request('res.partner', 'search_read', { fields: ['name'], order: 'employee_ids.gender desc' }),
+      // Not named like an employee, but pointing into HR or users all the same.
+      request('account.analytic.line', 'search_read', { fields: ['user_id.coach_id'] }),
+      request('account.move', 'search_count', {}, [[['invoice_user_id.gender', '=', 'female']]]),
+      request('account.move.line', 'search_read', { fields: ['expense_id.total_amount'] }),
+      // A relation the schema does not know.
+      request('account.move', 'search_read', { fields: ['payslip_ids.net_wage'] }),
     ];
     for (const req of refused) {
       await assert.rejects(forOther(client).execute(req), OdooRequestNotAllowedError, JSON.stringify(req));
     }
-    assert.deepEqual(sent, []);
-    // Who the employee is stays readable: id and name.
+    assert.deepEqual(recordCalls(sent), []);
+    // Who the person is stays readable; paths through accounting models are free.
     await forOther(client).execute(request('account.analytic.line', 'search_read', { fields: ['employee_id', 'employee_id.name', 'unit_amount'] }));
-    await forOther(client).execute(request('account.move.line', 'search_read', { fields: ['name'] }, [[['move_id.state', '=', 'posted']]]));
-    assert.equal(sent.length, 2);
+    await forOther(client).execute(request('account.move.line', 'search_read', { fields: ['name'] }, [[['move_id.partner_id.name', 'ilike', 'x']]]));
+    assert.equal(recordCalls(sent).length, 2);
+  });
+
+  it('refuses a sub-domain (any / not any), and checks Odoo 16 `args`, `orderby` and aggregate fields', async () => {
+    const { client, sent } = recordingClient();
+    const refused = [
+      request('res.partner', 'search_count', {}, [[['employee_ids', 'any', [['wage', '>', 5000]]]]]),
+      request('res.partner', 'search_count', {}, [[['employee_ids', 'not any', [['gender', '=', 'male']]]]]),
+      request('account.analytic.line', 'search_count', { args: [['employee_id.wage', '>', 5000]] }, []),
+      request('account.analytic.line', 'read_group', { orderby: 'employee_id.wage desc' }, [[], ['unit_amount:sum'], ['employee_id']]),
+      request('account.analytic.line', 'read_group', {}, [[], ['total:sum(employee_id.wage)'], ['employee_id']]),
+    ];
+    for (const req of refused) {
+      await assert.rejects(forOther(client).execute(req), OdooRequestNotAllowedError, JSON.stringify(req));
+    }
+    assert.deepEqual(recordCalls(sent), []);
   });
 
   it('checks and sends one copy of the request: no getter or toJSON changes it afterwards', async () => {

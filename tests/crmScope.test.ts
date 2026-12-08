@@ -164,12 +164,20 @@ describe('CRM scope — no way past a user name through a relation', () => {
     }
   });
 
-  it('leaves accounting domains unchanged', async () => {
-    const outcome = await executeOdoo(
-      { scope: 'accounting', model: 'account.move', method: 'search_count', positionalArgs: [[['invoice_user_id.login', '=', 'x']]], kwargs: {} },
-      { client: stubClient(() => 0), entityRefBus: newBus() },
+  it('the CRM user rule is the CRM scope\'s; accounting follows a path by its target model (ADR 0424)', async () => {
+    const client = stubClient((call) =>
+      call.method === 'fields_get' ? { invoice_user_id: { type: 'many2one', relation: 'res.users' } } : 0,
     );
-    assert.equal(outcome.ok, true);
+    const byName = await executeOdoo(
+      { scope: 'accounting', model: 'account.move', method: 'search_count', positionalArgs: [[['invoice_user_id.name', '=', 'x']]], kwargs: {} },
+      { client, entityRefBus: newBus() },
+    );
+    assert.equal(byName.ok, true);
+    const beyond = await executeOdoo(
+      { scope: 'accounting', model: 'account.move', method: 'search_count', positionalArgs: [[['invoice_user_id.login', '=', 'x']]], kwargs: {} },
+      { client, entityRefBus: newBus() },
+    );
+    assert.equal(beyond.ok, false);
   });
 });
 

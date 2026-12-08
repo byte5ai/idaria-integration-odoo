@@ -5,9 +5,10 @@
  *
  *  - `odoo.client` as a read-only facade over the accounting scope: the same
  *    allow-list as the generic tools (`executeOdoo`, accounting models, read
- *    methods, no personnel paths), plus `fields_get` on the HR whitelist
- *    (schema, red lines stripped). Nothing else reaches Odoo. The facade
- *    holds no reference a consumer could reach the client through;
+ *    methods, paths into other models only to who it is), plus `fields_get`
+ *    on any model (schema only, red lines stripped). Nothing else reaches
+ *    Odoo. The facade holds no reference a consumer could reach the client
+ *    through;
  *  - its own `odoo.cache`, so it neither reads nor fills the integration's;
  *  - no `odoo.agentToolkit.hr` and no `odoo.executeTool.hr` (the service
  *    resolves to nothing, as if it were not published).
@@ -20,7 +21,7 @@ import { perCallerService, type PerCallerFactory, type ServiceCaller } from '@id
 
 import type { EntityRefBus } from './kernel-types.js';
 import type { OdooClient, OdooExecuteRequest, OdooServerVersion } from './odooClient.js';
-import { ALLOWED_MODELS, executeOdoo, isHrModel, type OdooCoreError, type OdooScope } from './odooCore.js';
+import { executeOdoo, isHrModel, stripRedLineFields, type OdooCoreError, type OdooScope } from './odooCore.js';
 import { OdooResponseCache } from './odooResponseCache.js';
 
 /** The plugin that serves HR data behind its access scopes. */
@@ -106,11 +107,20 @@ function checkedRequest(req: unknown): OdooExecuteRequest {
 export function restrictedOdooClient(client: OdooClient, deps: RestrictedClientDeps): RestrictedOdooClient {
   const execute = async (raw: OdooExecuteRequest): Promise<unknown> => {
     const req = checkedRequest(raw);
-    let scope: OdooScope = FACADE_SCOPE;
-    if (isHrModel(req.model)) {
-      if (req.method !== SCHEMA_METHOD || !ALLOWED_MODELS.hr.has(req.model)) throw new HrModelNotAvailableError(req.model);
-      scope = 'hr';
+    // The schema of any model: field metadata, no records, red lines dropped
+    // (the kernel's privacy field classification follows relations with it).
+    if (req.method === SCHEMA_METHOD) {
+      const attributes = req.kwargs['attributes'];
+      const schema = await client.execute({
+        model: req.model,
+        method: SCHEMA_METHOD,
+        positionalArgs: [],
+        kwargs: Array.isArray(attributes) && attributes.every((a) => typeof a === 'string') ? { attributes } : {},
+      });
+      return stripRedLineFields(req.model, schema);
     }
+    if (isHrModel(req.model)) throw new HrModelNotAvailableError(req.model);
+    const scope: OdooScope = FACADE_SCOPE;
     const outcome = await executeOdoo(
       { scope, ...req },
       { client, entityRefBus: deps.entityRefBus, ...(deps.responseCache ? { responseCache: deps.responseCache } : {}) },

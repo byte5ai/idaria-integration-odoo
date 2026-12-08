@@ -271,8 +271,8 @@ export async function executeOdoo(
     const refusal = checkCrmUserTraversal(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
-  if (args.scope === 'accounting') {
-    const field = personnelPathIn(args);
+  if (args.scope === 'accounting' && args.method !== 'fields_get') {
+    const field = await refusedAccountingPath(args, deps);
     if (field !== undefined) return { ok: false, error: { kind: 'field_not_allowed', model: args.model, field } };
   }
   // Internal log notes only: the plugin adds the note pin and filters rows.
@@ -386,7 +386,8 @@ function findRedLineFieldViolation(
   return undefined;
 }
 
-function stripRedLineFields(model: string, value: unknown): unknown {
+/** Drops the red-line fields of `model` from a result or a schema. */
+export function stripRedLineFields(model: string, value: unknown): unknown {
   if (Array.isArray(value)) return value.map((v) => stripRedLineFields(model, v));
   if (typeof value === 'object' && value !== null) {
     const out: Record<string, unknown> = {};
@@ -580,46 +581,116 @@ function isPersonnelField(segment: string): boolean {
 /** HR fields the hr module adds outside the HR models (`res.users`, partners). */
 const PERSONNEL_FIELDS = new Set<string>(['km_home_work', 'birthday', 'place_of_birth', 'country_of_birth', 'marital', 'spouse_complete_name', 'children', 'visa_no', 'work_permit_name']);
 
-/** What a relation towards an employee may still name: who it is. */
-const EMPLOYEE_RELATION_KEEP = new Set<string>(['id', 'name', 'display_name']);
+/** What a path into a model outside the accounting scope may still name: who it is. */
+const OUTSIDE_SCOPE_KEEP = new Set<string>(['id', 'name', 'display_name']);
 
-function isEmployeeRelation(segment: string): boolean {
-  return /(^|_)employee(_ids?)?$/.test(segment) || /^employee(_[a-z]+)*_ids?$/.test(segment);
+/** Domain operators that run a sub-domain on a related model (Odoo 17+). */
+const SUBDOMAIN_OPERATORS = new Set<string>(['any', 'not any']);
+
+/** The field of a `read_group` aggregate or grouping: `amount:sum`,
+ *  `total:sum(amount)`, `date:month`. */
+function aggregateField(spec: string): string {
+  const inner = /^\s*[\w.]+\s*:\s*\w+\s*\(\s*([\w.]+)\s*\)\s*$/.exec(spec);
+  if (inner) return inner[1] ?? '';
+  return (spec.split(':')[0] ?? '').trim();
 }
 
-/**
- * ADR 0424 — the accounting scope reads no personnel data behind a relation:
- * a path in the domain, `fields`, `groupby` or `order` that names a private
- * or personnel field, or that goes through a relation towards an employee
- * (`employee_id.…`, `employee_ids.…`) beyond its id or name. Returns the
- * first such path. A domain value is never read as a path.
- */
-function personnelPathIn(args: OdooExecuteArgs): string | undefined {
+/** The leaves of an Odoo domain (`[field, operator, value]`), at any depth of
+ *  the prefix notation. */
+function domainLeaves(domain: unknown): Array<readonly [string, string]> {
+  if (!Array.isArray(domain)) return [];
+  const out: Array<readonly [string, string]> = [];
+  for (const term of domain) {
+    if (Array.isArray(term) && typeof term[0] === 'string') {
+      out.push([term[0], typeof term[1] === 'string' ? term[1] : '']);
+    }
+  }
+  return out;
+}
+
+/** Every field path a request names: domains (keyword, Odoo ≤16 `args`,
+ *  positional), `fields`, `groupby`, aggregates, `order` / `orderby`. */
+function requestPaths(args: OdooExecuteArgs): { readonly paths: string[]; readonly subdomain?: string } {
   const paths: string[] = [];
-  const domains = [args.kwargs['domain'], args.method === 'read' ? undefined : args.positionalArgs[0]];
-  paths.push(...domains.flatMap((domain) => domainFields(domain)));
+  const domains = [args.kwargs['domain'], args.kwargs['args'], args.method === 'read' ? undefined : args.positionalArgs[0]];
+  for (const [field, operator] of domains.flatMap((domain) => domainLeaves(domain))) {
+    if (SUBDOMAIN_OPERATORS.has(operator.trim().toLowerCase())) return { paths, subdomain: field };
+    paths.push(field);
+  }
   const lists = [args.kwargs['fields'], args.kwargs['groupby'], args.positionalArgs[1]];
   if (args.method === 'read_group') lists.push(args.positionalArgs[2]);
   for (const list of lists) {
-    if (typeof list === 'string') paths.push(list);
-    else if (Array.isArray(list)) for (const item of list) if (typeof item === 'string') paths.push(item);
+    const items = typeof list === 'string' ? [list] : Array.isArray(list) ? list : [];
+    for (const item of items) if (typeof item === 'string') paths.push(aggregateField(item));
   }
   const positionalOrder =
-    args.method === 'search' ? args.positionalArgs[3] : args.method === 'search_read' ? args.positionalArgs[4] : undefined;
-  for (const order of [args.kwargs['order'], positionalOrder]) {
-    if (typeof order === 'string') {
-      for (const part of order.split(',')) paths.push(part.trim().split(/\s+/)[0] ?? '');
-    }
+    args.method === 'search'
+      ? args.positionalArgs[3]
+      : args.method === 'search_read'
+        ? args.positionalArgs[4]
+        : args.method === 'read_group'
+          ? args.positionalArgs[5]
+          : undefined;
+  for (const order of [args.kwargs['order'], args.kwargs['orderby'], positionalOrder]) {
+    if (typeof order !== 'string') continue;
+    for (const part of order.split(',')) paths.push(aggregateField(part.trim().split(/\s+/)[0] ?? ''));
   }
+  return { paths: paths.filter((path) => path !== '') };
+}
+
+/**
+ * ADR 0424 — the accounting scope reads no personnel data behind a relation.
+ * Each dotted path is followed through the models its relations point to
+ * (`fields_get`, response-cached): a path may run through accounting models
+ * freely; once it reaches a model outside the accounting scope it may only
+ * name who that is (`id`, `name`, `display_name`). A sub-domain operator
+ * (`any`, `not any`), a relation that cannot be resolved, and a field named
+ * like private or personnel data are refused. Returns the first refused path.
+ */
+async function refusedAccountingPath(
+  args: OdooExecuteArgs,
+  deps: { client: OdooClient; responseCache?: OdooResponseCache },
+): Promise<string | undefined> {
+  const { paths, subdomain } = requestPaths(args);
+  if (subdomain !== undefined) return subdomain;
+  const relations = new Map<string, Promise<Record<string, unknown> | undefined>>();
+  const fieldsOf = (model: string): Promise<Record<string, unknown> | undefined> => {
+    let known = relations.get(model);
+    if (!known) {
+      known = executeCached(
+        {
+          scope: 'accounting',
+          model,
+          method: 'fields_get',
+          positionalArgs: [],
+          kwargs: { attributes: [...SCHEMA_FIELDS_GET_ATTRIBUTES] },
+        },
+        deps,
+      ).then(
+        (fields) => (typeof fields === 'object' && fields !== null ? (fields as Record<string, unknown>) : undefined),
+        () => undefined,
+      );
+      relations.set(model, known);
+    }
+    return known;
+  };
   for (const raw of paths) {
-    // `read_group` aggregates: `amount:sum`, `date:month`.
-    const segments = raw.split(':')[0]!.split('.');
-    for (let i = 0; i < segments.length; i += 1) {
-      const segment = segments[i] ?? '';
-      if (isPersonnelField(segment)) return raw;
-      if (isEmployeeRelation(segment) && i + 1 < segments.length && !EMPLOYEE_RELATION_KEEP.has(segments[i + 1] ?? '')) {
+    const segments = raw.split('.');
+    if (segments.some((segment) => isPersonnelField(segment))) return raw;
+    let model = args.model;
+    for (let i = 0; i < segments.length - 1; i += 1) {
+      const field = (await fieldsOf(model))?.[segments[i] ?? ''];
+      const relation =
+        typeof field === 'object' && field !== null && typeof (field as Record<string, unknown>)['relation'] === 'string'
+          ? ((field as Record<string, unknown>)['relation'] as string)
+          : undefined;
+      if (relation === undefined) return raw;
+      if (!ALLOWED_MODELS.accounting.has(relation)) {
+        const rest = segments.slice(i + 1);
+        if (rest.length === 1 && OUTSIDE_SCOPE_KEEP.has(rest[0] ?? '')) break;
         return raw;
       }
+      model = relation;
     }
   }
   return undefined;
