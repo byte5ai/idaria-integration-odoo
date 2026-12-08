@@ -134,14 +134,48 @@ function harness(opts: { writesEnabled?: boolean; turns?: boolean } = {}): Harne
   return h;
 }
 
-async function call(h: Harness, name: string, input: unknown, context: NativeToolCallContext | undefined = PERSON_A) {
+interface PreviewRow {
+  feld: string;
+  wert?: string;
+  name?: string;
+}
+
+type CallResult = Record<string, unknown> & { ok: boolean; code?: string; rows?: PreviewRow[] };
+
+/** A preview is a field list (E2E B11); it counts as `ok` and its rows are in `rows`. */
+async function call(h: Harness, name: string, input: unknown, context: NativeToolCallContext | undefined = PERSON_A): Promise<CallResult> {
   const tool = h.tools.get(name);
   assert.ok(tool, `tool ${name} missing`);
-  return JSON.parse(await tool.handle(input, context)) as Record<string, unknown> & { ok: boolean; code?: string };
+  const parsed = JSON.parse(await tool.handle(input, context)) as unknown;
+  if (Array.isArray(parsed)) return { ok: true, rows: parsed as PreviewRow[] };
+  return parsed as CallResult;
+}
+
+/** The rows of a preview with this label. */
+function rowsOf(result: CallResult, feld: string): PreviewRow[] {
+  return (result.rows ?? []).filter((r) => r.feld === feld);
+}
+
+/** The one row of a preview with this label. */
+function rowOf(result: CallResult, feld: string): PreviewRow | undefined {
+  const rows = rowsOf(result, feld);
+  assert.ok(rows.length <= 1, `more than one row ${feld}`);
+  return rows[0];
 }
 
 function nextTurn(h: Harness, toolCall: NativeToolCallContext = PERSON_A, turnId = 't2'): void {
   h.turn = { turnId, toolCall };
+}
+
+/** Every row has a label and only the three columns; the given names appear in `name` only. */
+function assertNamesOnlyInNameColumn(result: CallResult, names: readonly string[]): void {
+  for (const row of result.rows ?? []) {
+    assert.deepEqual(Object.keys(row).filter((k) => !['feld', 'wert', 'name'].includes(k)), [], JSON.stringify(row));
+    assert.equal(typeof row.feld, 'string');
+    for (const value of [row.feld, row.wert]) {
+      for (const n of names) assert.ok(!String(value ?? '').includes(n), `${n} outside the name column: ${row.feld}`);
+    }
+  }
 }
 
 const WRITE_METHODS = new Set(['create', 'message_post']);
@@ -186,26 +220,29 @@ describe('propose → confirm (W1 opportunity)', () => {
       date_deadline: '2027-03-31',
     });
     assert.equal(proposed.ok, true);
-    assert.equal(proposed['nothing_written'], true);
     assert.equal(h.rpc.length, 0, 'propose sends nothing over the write path');
-    // One flat row: every preview value is a top-level column, no record array (E2E B11).
-    assert.equal(proposed['odoo_host'], 'host.docker.internal');
-    assert.equal(proposed['database'], 'idaria_crm_test');
-    assert.equal(proposed['new_name'], 'Workshop Q1');
-    assert.equal(proposed['new_partner'], 'ACME GmbH');
-    assert.equal(proposed['new_partner_id'], 5);
-    assert.equal(proposed['new_expected_revenue'], 20000);
-    assert.equal(proposed['recorded_for'], 'Anna Beispiel');
-    assert.equal(proposed['duplicate_count'], 1);
-    assert.deepEqual(proposed['duplicates'], ['#70 Workshop Q1 · ACME GmbH · New · 1000']);
-    for (const [key, value] of Object.entries(proposed)) {
-      if (key === 'duplicates') {
-        assert.ok(Array.isArray(value) && value.every((v) => typeof v !== 'object'), `column ${key} holds records`);
-        continue;
-      }
-      assert.ok(value === null || typeof value !== 'object', `column ${key} is nested`);
-      if (key !== 'recorded_for') assert.doesNotMatch(JSON.stringify(value), /Anna Beispiel/, `caller name in ${key}`);
-    }
+    // A field list of { feld, wert, name } rows, no wide row (E2E B11).
+    assert.deepEqual(proposed.rows, [
+      { feld: 'Vorgang', wert: 'Neue Chance anlegen (crm.lead)' },
+      { feld: 'Ziel', wert: 'host.docker.internal · idaria_crm_test' },
+      { feld: 'Titel', wert: 'Workshop Q1' },
+      { feld: 'Kunde', wert: 'ID 5', name: 'ACME GmbH' },
+      { feld: 'Erwarteter Umsatz', wert: '20000' },
+      { feld: 'Abschluss bis', wert: '2027-03-31' },
+      { feld: 'Typ', wert: 'Verkaufschance' },
+      { feld: 'Stufe', wert: 'erste Stufe in Odoo' },
+      { feld: 'Verkäufer', wert: 'keiner (nicht zugewiesen)' },
+      { feld: 'Tag', wert: 'idaria' },
+      // B14: the resolved text, no `<recorded_for>` placeholder.
+      { feld: 'Log-Notiz', wert: 'interne Notiz, keine Mail', name: 'Angelegt durch idaria, erfasst für Anna Beispiel.' },
+      { feld: 'Mögliche Dubletten', wert: '1' },
+      { feld: 'Mögliche Dublette', wert: '#70 · New · 1000', name: 'Workshop Q1 · ACME GmbH' },
+      { feld: 'Status', wert: 'Entwurf, noch nichts geschrieben' },
+      { feld: 'Gültig bis', wert: rowOf(proposed, 'Gültig bis')?.wert },
+      { feld: 'Nächster Schritt', wert: rowOf(proposed, 'Nächster Schritt')?.wert },
+    ]);
+    assert.match(String(rowOf(proposed, 'Nächster Schritt')?.wert), /odoo_crm_confirm/);
+    assertNamesOnlyInNameColumn(proposed, ['Anna Beispiel', 'ACME GmbH', 'Workshop Q1 · ']);
 
     nextTurn(h);
     const written = await call(h, 'odoo_crm_confirm', {});
@@ -295,7 +332,7 @@ describe('propose → confirm (W1 opportunity)', () => {
     const h = harness();
     await call(h, 'odoo_crm_propose_opportunity', { name: 'First' });
     const second = await call(h, 'odoo_crm_propose_opportunity', { name: 'Second' });
-    assert.equal(second['replaced_previous_draft'], true);
+    assert.equal(rowOf(second, 'Vorheriger Entwurf')?.wert, 'ersetzt');
     nextTurn(h);
     await call(h, 'odoo_crm_confirm', {});
     assert.equal((writes(h)[0]?.args?.[0] as Record<string, unknown>)['name'], 'Second');
@@ -339,14 +376,28 @@ describe('propose → confirm (W2 note)', () => {
     assert.ok(!JSON.stringify(h.rpc).includes('mt_comment'));
   });
 
-  it('the preview keeps the caller name out of the text columns', async () => {
+  it('the preview is a field list with the names in the name column only', async () => {
     const h = harness();
     const proposed = await call(h, 'odoo_crm_propose_note', { lead_id: 77, text: 'Rückruf' });
-    assert.equal(proposed['note_text'], 'Rückruf');
-    assert.equal(proposed['note_footer'], '— erfasst für <recorded_for> (idaria)');
-    assert.equal(proposed['recorded_for'], 'Anna Beispiel');
-    assert.equal(proposed['lead_partner'], 'ACME GmbH');
+    assert.deepEqual(proposed.rows?.slice(0, 6), [
+      { feld: 'Vorgang', wert: 'Interne Log-Notiz an einer Chance (mail.mt_note), keine Mail' },
+      { feld: 'Ziel', wert: 'host.docker.internal · idaria_crm_test' },
+      { feld: 'Chance', wert: '#77', name: h.leads[77]?.['name'] as string },
+      { feld: 'Kunde', name: 'ACME GmbH' },
+      { feld: 'Notiztext', wert: 'Rückruf' },
+      // B14: the resolved last line, no `<recorded_for>` placeholder.
+      { feld: 'Letzte Zeile', name: '— erfasst für Anna Beispiel (idaria)' },
+    ]);
+    assertNamesOnlyInNameColumn(proposed, ['Anna Beispiel', 'ACME GmbH']);
   });
+
+  it('declares the name column of the field list as PII, not feld or wert', () => {
+    const h = harness();
+    for (const tool of ['odoo_crm_propose_opportunity', 'odoo_crm_propose_note']) {
+      assert.deepEqual(h.tools.get(tool)?.piiFields, [{ path: '[].name', idPath: '[].name', type: 'PERSON' }]);
+    }
+  });
+
 
   it('escapes the note body itself on Odoo before 17 and on an unknown version', async () => {
     for (const version of [{ server_version_info: [16, 0] }, 'garbage']) {
@@ -523,7 +574,7 @@ describe('who may propose and confirm (ADR 0421 §2–§4)', () => {
     h.turn = { turnId: 't1', toolCall: web };
     const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'X' }, web);
     assert.equal(proposed.ok, true);
-    assert.equal(proposed['recorded_for'], 'eine Person im Web-Chat von idaria');
+    assert.equal(rowOf(proposed, 'Log-Notiz')?.name, 'Angelegt durch idaria, erfasst für eine Person im Web-Chat von idaria.');
     h.turn = { turnId: 't2', toolCall: web };
     assert.equal((await call(h, 'odoo_crm_confirm', {}, web)).ok, true);
     const written = writes(h)[1];
@@ -539,8 +590,8 @@ describe('who may propose and confirm (ADR 0421 §2–§4)', () => {
   it('uses the kernel scope when the registering plugin hands no context', async () => {
     const h = harness();
     const tool = h.tools.get('odoo_crm_propose_opportunity');
-    const res = JSON.parse(await tool!.handle({ name: 'X' })) as { ok: boolean };
-    assert.equal(res.ok, true);
+    const res = JSON.parse(await tool!.handle({ name: 'X' })) as unknown;
+    assert.ok(Array.isArray(res), 'a preview, not a refusal');
   });
 
   it('discard drops the open draft without writing', async () => {
@@ -625,7 +676,7 @@ describe('empty Odoo values are left out, never shown as false (E2E B7)', () => 
     h.leads[78] = { id: 78, name: 'Ohne Kunde', partner_id: false };
     const proposed = await call(h, 'odoo_crm_propose_note', { lead_id: 78, text: 'Rückruf' });
     assert.equal(proposed.ok, true);
-    assert.equal('lead_partner' in proposed, false);
+    assert.equal(rowOf(proposed, 'Kunde'), undefined);
     nextTurn(h);
     const written = await call(h, 'odoo_crm_confirm', {});
     assert.equal(written.ok, true);
@@ -636,9 +687,10 @@ describe('empty Odoo values are left out, never shown as false (E2E B7)', () => 
     const h = harness();
     const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'Workshop Q1' });
     assert.equal(proposed.ok, true);
-    for (const key of ['new_partner', 'new_expected_revenue', 'new_date_deadline', 'new_description']) {
-      assert.equal(key in proposed, false, key);
+    for (const feld of ['Kunde', 'Erwarteter Umsatz', 'Abschluss bis', 'Beschreibung']) {
+      assert.equal(rowOf(proposed, feld), undefined, feld);
     }
+    assert.doesNotMatch(JSON.stringify(proposed.rows), /false|null/);
     nextTurn(h);
     const written = await call(h, 'odoo_crm_confirm', {});
     for (const key of ['partner', 'expected_revenue', 'date_deadline', 'description']) {
@@ -650,14 +702,14 @@ describe('empty Odoo values are left out, never shown as false (E2E B7)', () => 
     const h = harness();
     h.duplicateRows = [{ id: 70, name: 'Workshop', partner_id: false, stage_id: false, expected_revenue: 0 }];
     const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'Workshop' });
-    assert.deepEqual(proposed['duplicates'], ['#70 Workshop · 0']);
+    assert.deepEqual(rowsOf(proposed, 'Mögliche Dublette'), [{ feld: 'Mögliche Dublette', wert: '#70 · 0', name: 'Workshop' }]);
   });
 
   it('a preview without duplicates says so and has no duplicate list', async () => {
     const h = harness();
     h.duplicateRows = [];
     const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'Workshop' });
-    assert.equal(proposed['duplicate_count'], 0);
-    assert.equal('duplicates' in proposed, false);
+    assert.equal(rowOf(proposed, 'Mögliche Dubletten')?.wert, '0');
+    assert.deepEqual(rowsOf(proposed, 'Mögliche Dublette'), []);
   });
 });

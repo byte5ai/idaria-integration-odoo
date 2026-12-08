@@ -8,19 +8,21 @@
  * Confirm takes no argument; it executes the open draft of the same key, not
  * in the turn that proposed it, after the live guard check. Discard drops it.
  *
- * Results are FLAT JSON objects of one row: every preview value is a
- * top-level column. The privacy shield applies declared `piiFields` to
- * top-level columns (privacy-guard v4 `declaredPii.ts`), so a nested preview
- * would be masked wholesale or not at all. The duplicates are no record
- * array either (E2E finding B11): the shield expands an object with one
- * record array into one row per record and copies every other column onto
- * each, so the new opportunity was repeated in every duplicate row. They are
- * one text line each in `duplicates` (with its id), with `duplicate_count`
- * beside it. (A list of ids would be one `unknown` column to the shield and
- * masked; the human reads the ids in the lines.) A many2one value is its name in one column and
- * its id in `<column>_id`, never an `[id, name]` pair (E2E finding B7). The
- * asking person's name is its own column (`recorded_for`), never inside a
- * text column.
+ * A preview is a FIELD LIST (E2E finding B11): a top-level array of rows
+ * `{ feld, wert, name }`, one row per shown value, in a fixed order. As one
+ * wide row it was a table of 15 columns, unreadable in a Teams thread; the
+ * privacy shield renders a top-level array of rows as a narrow table. The
+ * shield masks whole columns (privacy-guard v4 `declaredPii.ts`), never one
+ * cell, so a person's value and an Odoo name (customer, person it is recorded
+ * for, duplicate titles, the lead's name) stand in `name`, the one declared
+ * column; labels and plugin-made values stand in `feld` and `wert`, which an
+ * operator can mark non-personal (`<tool>:-/feld`, `<tool>:-/wert`). Every
+ * other value in `wert` is one the model passed in itself (title, revenue,
+ * date, description, note text). A duplicate is one row: id, stage and
+ * revenue in `wert`, its title and customer in `name`. Refusals stay one
+ * object `{ ok: false, code, message }`; the write result of confirm stays
+ * one flat row. A many2one value is its name, never an `[id, name]` pair
+ * (E2E finding B7).
  *
  * Tool results follow ADR 0406 / ADR 0078: a stable `code` and a fixed
  * sentence. The log carries codes and error classes, never Odoo's message
@@ -169,9 +171,21 @@ function namePii(path: string): ToolPIIField {
   return { path, idPath: path, type: 'PERSON' };
 }
 
+/** The last row of every preview: what happens next, for the person and the model. */
 const NEXT_STEP =
-  'Nothing has been written yet. Show this preview to the person unchanged. Only after their explicit yes in a later message, ' +
-  `call ${CRM_TOOL_NAMES.confirm} (no arguments) to write exactly this, or ${CRM_TOOL_NAMES.discard} to drop it.`;
+  'Noch nichts geschrieben. Erst nach einem ausdrücklichen Ja in einer späteren Nachricht wird genau das geschrieben ' +
+  `(${CRM_TOOL_NAMES.confirm}, ohne Argumente); sonst verwerfen (${CRM_TOOL_NAMES.discard}).`;
+
+/** One row of a preview's field list (see the module comment). */
+interface PreviewRow {
+  readonly feld: string;
+  readonly wert?: string;
+  /** A person's or an Odoo name; the one declared, masked column. */
+  readonly name?: string;
+}
+
+/** The propose tools' declared PII: the `name` column of the field list. */
+const PREVIEW_PII: readonly ToolPIIField[] = [namePii('[].name')];
 
 /** The class of an error for the log, never its message (ADR 0421 §6). */
 function errorClass(err: unknown): string {
@@ -235,7 +249,8 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       name: CRM_TOOL_NAMES.proposeOpportunity,
       description: [
         'Propose a new opportunity (crm.lead, type opportunity) in the Odoo CRM. Writes nothing:',
-        'it stores a draft for the person who asked and returns its preview as one row (columns new_*, fixed_*, log_note, recorded_for), with up to five open opportunities that look like duplicates (duplicate_count, and duplicates: one line each with id, name, customer, stage, expected revenue).',
+        'it stores a draft for the person who asked and returns its preview as a field list: rows of feld (label), wert (value) and name (a person or Odoo name). Show every row in this order, unchanged, as a two- or three-column table; never pick single rows.',
+        'Up to five open opportunities that look like duplicates follow as rows "Mögliche Dublette" (id, stage, expected revenue in wert; title and customer in name).',
         'Only these fields can be set: name (required), partner_id (an existing customer id read with odoo_execute on res.partner), expected_revenue, date_deadline (YYYY-MM-DD), description (plain text).',
         `Fixed by the plugin: type opportunity, tag "${CRM_IDARIA_TAG}", Odoo's first stage, no salesperson, and an internal log note naming the person it was recorded for.`,
         "A new proposal replaces this person's open one. The draft expires after 15 minutes.",
@@ -252,7 +267,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         required: ['name'],
       },
     },
-    piiFields: [m2oPii('new_partner'), namePii('recorded_for'), namePii('duplicates')],
+    piiFields: PREVIEW_PII,
     async handle(input, context) {
       const op = 'create_opportunity';
       const parsed = ProposeOpportunityInput.safeParse(input);
@@ -300,15 +315,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         };
         const { replaced } = deps.drafts.put(call.key, draft);
         logWrite('proposed', op, call, `host=${target.host}`);
-        return JSON.stringify({
-          ok: true,
-          status: 'draft_pending',
-          nothing_written: true,
-          replaced_previous_draft: replaced,
-          expires_at: new Date(draft.expiresAt).toISOString(),
-          ...opportunityPreview(draft),
-          next_step: NEXT_STEP,
-        });
+        return JSON.stringify([...opportunityPreview(draft), ...pendingRows(draft, replaced)]);
       } catch (err) {
         deps.log(`[odoo-crm] preview read failed op=${op}: ${errorClass(err)}`);
         return refusal('crm_read_failed');
@@ -321,7 +328,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       name: CRM_TOOL_NAMES.proposeNote,
       description: [
         'Propose an internal log note on one existing CRM record (crm.lead). Writes nothing:',
-        'it stores a draft for the person who asked and returns its preview with the exact text (note_text, note_footer, recorded_for).',
+        'it stores a draft for the person who asked and returns its preview as a field list: rows of feld (label), wert (value) and name (a person or Odoo name), with the exact note text and its last line. Show every row in this order, unchanged, as a two- or three-column table; never pick single rows.',
         'The note is always an internal log note (no message, no mail to followers); the plugin adds a last line naming the person it was recorded for.',
         "A new proposal replaces this person's open one. The draft expires after 15 minutes.",
       ].join(' '),
@@ -334,7 +341,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         required: ['lead_id', 'text'],
       },
     },
-    piiFields: [namePii('lead_partner'), namePii('recorded_for')],
+    piiFields: PREVIEW_PII,
     async handle(input, context) {
       const op = 'post_note';
       const parsed = ProposeNoteInput.safeParse(input);
@@ -365,15 +372,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         };
         const { replaced } = deps.drafts.put(call.key, draft);
         logWrite('proposed', op, call, `record=crm.lead/${String(draft.leadId)} host=${target.host}`);
-        return JSON.stringify({
-          ok: true,
-          status: 'draft_pending',
-          nothing_written: true,
-          replaced_previous_draft: replaced,
-          expires_at: new Date(draft.expiresAt).toISOString(),
-          ...notePreview(draft),
-          next_step: NEXT_STEP,
-        });
+        return JSON.stringify([...notePreview(draft), ...pendingRows(draft, replaced)]);
       } catch (err) {
         deps.log(`[odoo-crm] preview read failed op=${op}: ${errorClass(err)}`);
         return refusal('crm_read_failed');
@@ -543,46 +542,72 @@ function opportunityColumns(draft: CrmOpportunityDraft, prefix: string): Record<
   };
 }
 
-function opportunityPreview(draft: CrmOpportunityDraft): Record<string, unknown> {
-  return {
-    odoo_host: draft.target.host,
-    database: draft.target.database,
-    operation: 'create crm.lead (opportunity)',
-    ...opportunityColumns(draft, 'new_'),
-    fixed_type: 'opportunity',
-    fixed_tag: CRM_IDARIA_TAG,
-    fixed_stage: "Odoo's default (first stage)",
-    fixed_salesperson: 'none (unassigned)',
-    log_note: `internal log note (mail.mt_note), no mail: "${LOG_NOTE_PREFIX} <recorded_for>."`,
-    recorded_for: draft.recordedFor,
-    duplicate_count: draft.duplicates.length,
-    ...(draft.duplicates.length > 0
-      ? { duplicates: draft.duplicates.map(duplicateLine) }
-      : {}),
-  };
+/** `{ feld, wert }`, or nothing when the value is empty (E2E finding B7). */
+function valueRow(feld: string, value: unknown): PreviewRow[] {
+  return isEmptyValue(value) ? [] : [{ feld, wert: String(value) }];
 }
 
-/** One duplicate as one line: `#22 Website-Relaunch · Azure Interior · Proposition · 12000`. */
-function duplicateLine(d: CrmDuplicate): string {
-  const parts = [`#${String(d.id)} ${d.name}`, d.partner_id, d.stage_id, d.expected_revenue];
-  return parts
-    .filter((p) => !isEmptyValue(p))
-    .map((p) => (typeof p === 'string' || typeof p === 'number' ? String(p) : JSON.stringify(p)))
-    .join(' · ');
+/** Where the draft will be written: host and database in one cell. */
+function targetRow(draft: CrmDraft): PreviewRow {
+  return { feld: 'Ziel', wert: `${draft.target.host} · ${draft.target.database}` };
 }
 
-function notePreview(draft: CrmNoteDraft): Record<string, unknown> {
-  return {
-    odoo_host: draft.target.host,
-    database: draft.target.database,
-    operation: 'internal log note on crm.lead (mail.mt_note), no mail',
-    lead_id: draft.leadId,
-    lead_name: draft.leadName,
-    ...shown('lead_partner', draft.leadPartner),
-    note_text: draft.text,
-    note_footer: noteFooter('<recorded_for>'),
-    recorded_for: draft.recordedFor,
-  };
+function opportunityPreview(draft: CrmOpportunityDraft): PreviewRow[] {
+  const v = draft.values;
+  return [
+    { feld: 'Vorgang', wert: 'Neue Chance anlegen (crm.lead)' },
+    targetRow(draft),
+    { feld: 'Titel', wert: v.name },
+    ...(v.partnerId !== undefined
+      ? [{ feld: 'Kunde', wert: `ID ${String(v.partnerId)}`, name: draft.partnerName ?? String(v.partnerId) }]
+      : []),
+    ...valueRow('Erwarteter Umsatz', v.expectedRevenue),
+    ...valueRow('Abschluss bis', v.dateDeadline),
+    ...valueRow('Beschreibung', v.description),
+    { feld: 'Typ', wert: 'Verkaufschance' },
+    { feld: 'Stufe', wert: 'erste Stufe in Odoo' },
+    { feld: 'Verkäufer', wert: 'keiner (nicht zugewiesen)' },
+    { feld: 'Tag', wert: CRM_IDARIA_TAG },
+    { feld: 'Log-Notiz', wert: 'interne Notiz, keine Mail', name: draft.logNote },
+    { feld: 'Mögliche Dubletten', wert: String(draft.duplicates.length) },
+    ...draft.duplicates.map(duplicateRow),
+  ];
+}
+
+/**
+ * One duplicate as one row: `#22 · Proposition · 12000` in `wert`, its title
+ * and customer (`Website-Relaunch · Azure Interior`) in `name`. A stage is a
+ * stage name (`crm.stage/name`, not personal); an opportunity title is Odoo
+ * data and may name a person, so it is masked with the customer.
+ */
+function duplicateRow(d: CrmDuplicate): PreviewRow {
+  const join = (parts: unknown[]): string =>
+    parts
+      .filter((p) => !isEmptyValue(p))
+      .map((p) => (typeof p === 'string' || typeof p === 'number' ? String(p) : JSON.stringify(p)))
+      .join(' · ');
+  return { feld: 'Mögliche Dublette', wert: join([`#${String(d.id)}`, d.stage_id, d.expected_revenue]), name: join([d.name, d.partner_id]) };
+}
+
+function notePreview(draft: CrmNoteDraft): PreviewRow[] {
+  return [
+    { feld: 'Vorgang', wert: 'Interne Log-Notiz an einer Chance (mail.mt_note), keine Mail' },
+    targetRow(draft),
+    { feld: 'Chance', wert: `#${String(draft.leadId)}`, name: draft.leadName },
+    ...(isEmptyValue(draft.leadPartner) ? [] : [{ feld: 'Kunde', name: String(draft.leadPartner) }]),
+    { feld: 'Notiztext', wert: draft.text },
+    { feld: 'Letzte Zeile', name: noteFooter(draft.recordedFor) },
+  ];
+}
+
+/** The closing rows of a preview: state, a replaced draft, expiry, next step. */
+function pendingRows(draft: CrmDraft, replaced: boolean): PreviewRow[] {
+  return [
+    { feld: 'Status', wert: 'Entwurf, noch nichts geschrieben' },
+    ...(replaced ? [{ feld: 'Vorheriger Entwurf', wert: 'ersetzt' }] : []),
+    { feld: 'Gültig bis', wert: new Date(draft.expiresAt).toISOString() },
+    { feld: 'Nächster Schritt', wert: NEXT_STEP },
+  ];
 }
 
 function leadUrl(origin: string, id: number): string {

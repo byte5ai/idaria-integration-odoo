@@ -138,26 +138,42 @@ host must differ from the `odoo_url` host (loopback aliases such as `localhost`,
 the plugin was activated with. Requests use `redirect: 'manual'`; a redirect
 answer is a failed write. A sent request is never retried.
 
-**Results.** Flat JSON objects of **one row**, because the privacy shield
-applies declared `piiFields` only to top-level columns, and it expands an
-object with one record array into one row per record with every other column
-copied onto each (E2E finding B11: the new opportunity was repeated in every
-duplicate row). So there is no record array; the duplicates are one text line
-each. A many2one value is its name, with its id in `<column>_id`:
+**Results.** The privacy shield masks whole columns, never one cell, and
+applies declared `piiFields` to the columns of a top-level array of rows or of
+one object. A preview is therefore a **field list** (E2E finding B11; one wide
+row was a table of 15 columns, unreadable in a Teams thread): a top-level
+array of rows `{ feld, wert, name }`, in a fixed order. `name` holds every
+person's and Odoo name (customer, the log note or last line naming the person
+it is recorded for, the lead's name, duplicate titles with their customer) and
+is the one declared column (`[].name`, PERSON). `feld` and `wert` hold labels,
+plugin-made values (target, fixed parts, status, next step) and the values the
+model passed in itself (title, revenue, date, description, note text); the
+detectors still check `wert`. A row without a value in a column leaves the key
+out (rendered "—"); an unset value (no customer, no revenue, Odoo's `false`)
+has no row; a revenue of `0` stays.
+
+| Tool | Rows (`feld`: `wert` / `name`) |
+|---|---|
+| propose opportunity | Vorgang, Ziel (`host · database`), Titel, Kunde (`ID 14` / name), Erwarteter Umsatz, Abschluss bis, Beschreibung, Typ (Verkaufschance), Stufe (erste Stufe in Odoo), Verkäufer (keiner), Tag (`idaria`), Log-Notiz (interne Notiz, keine Mail / the exact text "Angelegt durch idaria, erfasst für …"), Mögliche Dubletten (count), per duplicate Mögliche Dublette (`#22 · Proposition · 12000` / `Website-Relaunch · Azure Interior`), then the closing rows |
+| propose note | Vorgang, Ziel, Chance (`#48` / lead name), Kunde (– / name), Notiztext, Letzte Zeile (– / "— erfasst für … (idaria)"), then the closing rows |
+| closing rows | Status (Entwurf, noch nichts geschrieben), Vorheriger Entwurf (ersetzt; only when it replaced one), Gültig bis (ISO time), Nächster Schritt |
+| confirm | one flat row: `status: 'written'`, `operation`, `record_model`, `record_id`, `record_url`, the written fields (`name`, `partner`, `partner_id`, … or `lead_name`, `lead_partner`, `message_id`, `note_text`), `recorded_for`, for W1 `log_note_id` / `log_note_failed` / `log_note_message` |
+
+A refusal of any tool is one object `{ ok: false, code, message }`. Declared
+PII: `name` of the previews; `partner`, `lead_partner`, `recorded_for` of
+confirm. The `non_personal_fields` entries the operator may set
+(`<tool>:-/<column>`, 18):
 
 | Tool | Columns |
 |---|---|
-| propose opportunity | `ok`, `status: 'draft_pending'`, `nothing_written`, `replaced_previous_draft`, `expires_at`, `odoo_host`, `database`, `operation`, `new_name`, `new_partner` (name), `new_partner_id`, `new_expected_revenue`, `new_date_deadline`, `new_description`, `fixed_type`, `fixed_tag`, `fixed_stage`, `fixed_salesperson`, `log_note` (with a `<recorded_for>` placeholder), `recorded_for`, `next_step`, `duplicate_count`, and with duplicates `duplicates` (one line each, with the id: `#22 Website-Relaunch · Azure Interior · Proposition · 12000`; an unset customer or stage is left out of the line) |
-| propose note | … `lead_id`, `lead_name`, `lead_partner`, `note_text`, `note_footer` (placeholder), `recorded_for`, `next_step` |
-| confirm | `status: 'written'`, `operation`, `record_model`, `record_id`, `record_url`, the written fields (`name`, `partner`, `partner_id`, … or `lead_name`, `lead_partner`, `message_id`, `note_text`), `recorded_for`, for W1 `log_note_id` / `log_note_failed` / `log_note_message` |
+| `odoo_crm_propose_opportunity` | `feld`, `wert`, `code`, `message` |
+| `odoo_crm_propose_note` | `feld`, `wert`, `code`, `message` |
+| `odoo_crm_confirm` | `status`, `operation`, `record_model`, `odoo_host`, `database`, `code`, `message` |
+| `odoo_crm_discard` | `status`, `code`, `message` |
 
-Declared PII: `new_partner`, `duplicates`, `lead_partner`, `partner`,
-`recorded_for`. The asking person's name is only in `recorded_for`.
-An unset value (no customer, no revenue, Odoo's `false`) is left out of the
-row instead of showing as `false` or `null`; a revenue of `0` stays.
-The structural columns the operator may list in `non_personal_fields`
-(`<tool>:-/<column>`: `status`, `operation`, `odoo_host`, `database`,
-`fixed_*`, `next_step`, `record_model`, `code`, `message`) keep their names.
+The former preview entries (`status`, `operation`, `odoo_host`, `database`,
+`fixed_*`, `next_step` of the two propose tools) match nothing any more and
+can be removed. `name` is never listed: a declaration wins over an entry.
 
 **"Erfasst für" (`recorded_for`).** The display name the channel stated for the
 turn (`callerUserRef.displayName`; Teams states it), with line breaks and
