@@ -245,7 +245,8 @@ describe('CRM scope — mail.message gives internal log notes of crm.lead only (
     if (outcome.ok) {
       const { model: _model, ...expected } = note(129);
       void _model;
-      assert.deepEqual(outcome.result, [expected]);
+      // E2E B7: the note text arrives as plain text, not as HTML.
+      assert.deepEqual(outcome.result, [{ ...expected, body: 'Notiz 129' }]);
     }
     assert.deepEqual(published, [], 'messages are no graph entities');
   });
@@ -254,7 +255,7 @@ describe('CRM scope — mail.message gives internal log notes of crm.lead only (
     const { outcome, messageCalls } = await run('search_read', [PIN, ['body']], {}, CHATTER);
     assert.deepEqual(messageCalls[0]?.positionalArgs[1], ['body', 'model', 'message_type', 'subtype_id']);
     assert.equal(outcome.ok, true);
-    if (outcome.ok) assert.deepEqual(outcome.result, [{ body: '<p>Notiz 129</p>' }]);
+    if (outcome.ok) assert.deepEqual(outcome.result, [{ body: 'Notiz 129' }]);
   });
 
   it('allows several leads, a leading & and a repeated message_type = comment', async () => {

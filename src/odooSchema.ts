@@ -17,6 +17,7 @@ import {
   MAIN_CONNECTION_SCOPES,
   SCOPE_ORDER,
   scopeForModel,
+  SCHEMA_FIELDS_GET_ATTRIBUTES,
   type OdooScope,
 } from './odooCore.js';
 import type { OdooReadToolDeps } from './odooReadTools.js';
@@ -27,8 +28,6 @@ export const ODOO_SCHEMA_SERVICE_NAME = 'odoo.schema';
 export const ODOO_EXECUTE_TOOL_NAME = 'odoo_execute';
 /** The orchestrator-level generic read tool (only when enabled). */
 export const ODOO_QUERY_TOOL_NAME = 'odoo_query';
-
-const FIELDS_GET_ATTRIBUTES = ['type', 'relation', 'string', 'help'] as const;
 
 export interface OdooSchemaModel {
   /** Technical model name, e.g. `hr.employee`. */
@@ -138,7 +137,7 @@ export function createOdooSchemaService(
           model,
           method: 'fields_get',
           positionalArgs: [],
-          kwargs: { attributes: [...FIELDS_GET_ATTRIBUTES] },
+          kwargs: { attributes: [...SCHEMA_FIELDS_GET_ATTRIBUTES] },
         },
         depsFor(scope),
       );

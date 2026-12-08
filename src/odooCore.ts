@@ -9,6 +9,12 @@ import {
   NOTE_MESSAGE_TYPE,
   pinToNotes,
 } from './crm/crmNotes.js';
+import {
+  fieldTypesFromFieldsGet,
+  MAIL_MESSAGE_FIELD_TYPES,
+  normalizeCrmRecords,
+  type FieldTypes,
+} from './crm/crmReadResult.js';
 
 export { MAIL_MESSAGE_ALLOWED_FIELDS, MAIL_MESSAGE_MODEL, MAIL_MESSAGE_QUERY_FIELDS } from './crm/crmNotes.js';
 
@@ -258,46 +264,7 @@ export async function executeOdoo(
     noteFilter = notes.filter;
   }
 
-  // Whitelist cache for slow-changing lookups (chart-of-accounts, journals,
-  // departments, fields_get …). We cache **before** red-line stripping so a
-  // cached HR read still runs through the strip on each hit — never bypasses
-  // safety. Hot transactional models (account.move etc.) are NOT cacheable
-  // and fall straight through.
-  const cache = deps.responseCache;
-  const cacheable = cache !== undefined && isCacheable(args.model, args.method);
-  let result: unknown;
-  if (cacheable) {
-    const cached = cache.get({
-      scope: args.scope,
-      model: args.model,
-      method: args.method,
-      kwargs: args.kwargs,
-      positionalArgs: args.positionalArgs,
-    });
-    if (cached !== undefined) {
-      result = cached;
-    }
-  }
-  if (result === undefined) {
-    result = await deps.client.execute({
-      model: args.model,
-      method: args.method,
-      positionalArgs: args.positionalArgs,
-      kwargs: args.kwargs,
-    });
-    if (cacheable && cache !== undefined) {
-      cache.put(
-        {
-          scope: args.scope,
-          model: args.model,
-          method: args.method,
-          kwargs: args.kwargs,
-          positionalArgs: args.positionalArgs,
-        },
-        result,
-      );
-    }
-  }
+  let result = await executeCached(args, deps);
   if (args.scope === 'hr') {
     result = stripRedLineFields(args.model, result);
   }
@@ -307,12 +274,79 @@ export async function executeOdoo(
   if (noteFilter !== undefined) {
     result = noteFilter(result);
   }
+  if (args.scope === 'crm' && (args.method === 'search_read' || args.method === 'read')) {
+    result = await readableCrmRecords(args.model, result, deps);
+  }
   // A message is no entity of the knowledge graph: its chatter stays out.
   const refs = args.model === 'mail.message' ? [] : extractOdooEntityRefs(args.model, args.method, result);
   for (const ref of refs) {
     deps.entityRefBus.publish(ref);
   }
   return { ok: true, result };
+}
+
+/** The `fields_get` attributes the schema reads; one cache line for every reader. */
+export const SCHEMA_FIELDS_GET_ATTRIBUTES: readonly string[] = ['type', 'relation', 'string', 'help'];
+
+type ExecuteDeps = { client: OdooClient; responseCache?: OdooResponseCache };
+
+/**
+ * Run one checked request, through the response cache when the call is
+ * cacheable. The cache sits before red-line stripping, so a cached HR read
+ * still runs through the strip on each hit: it never bypasses safety. Hot
+ * transactional models (account.move etc.) are not cacheable.
+ */
+async function executeCached(
+  args: Pick<OdooExecuteArgs, 'scope' | 'model' | 'method' | 'positionalArgs' | 'kwargs'>,
+  deps: ExecuteDeps,
+): Promise<unknown> {
+  const cache = deps.responseCache;
+  const key = {
+    scope: args.scope,
+    model: args.model,
+    method: args.method,
+    kwargs: args.kwargs,
+    positionalArgs: args.positionalArgs,
+  };
+  const cacheable = cache !== undefined && isCacheable(args.model, args.method);
+  if (cacheable) {
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+  }
+  const result = await deps.client.execute({
+    model: args.model,
+    method: args.method,
+    positionalArgs: args.positionalArgs,
+    kwargs: args.kwargs,
+  });
+  if (cacheable) cache.put(key, result);
+  return result;
+}
+
+/**
+ * The field types of a CRM model: fixed for `mail.message`, else from one
+ * `fields_get` (response-cached, the same cache line as `odoo.schema@1`).
+ * Empty when `fields_get` fails: then every value stays as Odoo sent it.
+ */
+async function crmFieldTypes(model: string, deps: ExecuteDeps): Promise<FieldTypes> {
+  if (model === 'mail.message') return MAIL_MESSAGE_FIELD_TYPES;
+  try {
+    const raw = await executeCached(
+      { scope: 'crm', model, method: 'fields_get', positionalArgs: [], kwargs: { attributes: [...SCHEMA_FIELDS_GET_ATTRIBUTES] } },
+      deps,
+    );
+    return fieldTypesFromFieldsGet(raw);
+  } catch {
+    // The read itself succeeded; without types its values are passed on
+    // unchanged (a raw `false` rather than a failed read).
+    return new Map();
+  }
+}
+
+/** E2E finding B7: unset values as `null`, HTML fields as plain text (`crm/crmReadResult.ts`). */
+async function readableCrmRecords(model: string, result: unknown, deps: ExecuteDeps): Promise<unknown> {
+  if (!Array.isArray(result) || result.length === 0) return result;
+  return normalizeCrmRecords(result, await crmFieldTypes(model, deps));
 }
 
 function findRedLineFieldViolation(
