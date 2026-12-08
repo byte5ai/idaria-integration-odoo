@@ -93,6 +93,32 @@ describe('odoo_query handler', () => {
   });
 });
 
+describe('odoo_query refusals', () => {
+  it('answers a refused request with its reason, never with an empty result, and sends nothing', async () => {
+    let called = false;
+    const handler = createOdooQueryHandler(
+      deps(
+        stubClient(() => {
+          called = true;
+          return [];
+        }),
+      ),
+    );
+    const refused: Array<[Record<string, unknown>, RegExp]> = [
+      [{ model: 'account.move', domain: [['state', 'IN', ['posted']]], fields: ['name'] }, /domain_not_allowed — account\.move: operator 'IN'/],
+      [{ model: 'account.move', domain: [[1, '=', 1]], fields: ['name'] }, /domain_not_allowed/],
+      [{ model: 'account.move', fields: ['name'], order: 'name desc, (select 1)' }, /domain_not_allowed — account\.move: order/],
+      [{ model: 'res.partner', fields: ['private_email'] }, /field_not_allowed/],
+    ];
+    for (const [input, expected] of refused) {
+      const out = await handler(input);
+      assert.match(out, expected, JSON.stringify(input));
+      assert.doesNotMatch(out, /"records"/);
+    }
+    assert.equal(called, false);
+  });
+});
+
 describe('odoo_describe handler', () => {
   it('lists the whitelist with no model argument and makes no network call', async () => {
     let called = false;

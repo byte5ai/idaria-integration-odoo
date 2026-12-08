@@ -98,11 +98,19 @@ async function runRead(
           return {
             ok: false,
             message: `Error: hr_red_line_field — field \`${outcome.error.field}\` is server-side blocked (wages, tax IDs, bank/private contact data). Not retrievable.`,
-          };        case 'field_not_allowed':
+          };
+        case 'field_not_allowed':
           return {
             ok: false,
             message: `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here.`,
           };
+        case 'domain_not_allowed':
+          return { ok: false, message: `Error: domain_not_allowed — ${outcome.error.model}: ${outcome.error.reason}.` };
+        default: {
+          // A refusal is never an empty result: a new kind fails here first.
+          const unknown: never = outcome.error;
+          return { ok: false, message: `Error: request_not_allowed — ${String((unknown as { kind?: unknown }).kind)}.` };
+        }
       }
     }
     return { ok: true, result: (outcome as { result: unknown }).result };
