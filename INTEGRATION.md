@@ -107,7 +107,8 @@ live settings: `odoo_crm_writes_enabled` on; `odoo_crm_write_hosts` (comma or
 whitespace separated, exact host or IP, optional `:port`, no wildcards) not
 empty and naming the CRM host; in test mode (all entries local: `localhost`,
 `127.0.0.0/8`, `::1`, `host.docker.internal`, a name without a dot) the CRM
-host must differ from the `odoo_url` host; the CRM URL must still be the one
+host must differ from the `odoo_url` host (loopback aliases such as `localhost`,
+`127.0.0.1`, `::1` and `host.docker.internal` count as one host); the CRM URL must still be the one
 the plugin was activated with. Requests use `redirect: 'manual'`; a redirect
 answer is a failed write. A sent request is never retried.
 

@@ -9,7 +9,8 @@
  * - Test mode: every entry is local (`localhost`, `127.0.0.0/8`, `::1`,
  *   `host.docker.internal`, a host name without a dot). In test mode a write
  *   is refused when the CRM host equals the main connection's host, port
- *   ignored.
+ *   ignored; loopback aliases (`localhost`, `127.x`, `::1`,
+ *   `host.docker.internal`) count as one host.
  *
  * Pure functions: no config, no network. `crmWriteClient.ts` applies the
  * verdict to every request and refuses redirects.
@@ -103,6 +104,29 @@ export function isLocalHost(host: string): boolean {
   return !h.includes('.') && !h.includes(':');
 }
 
+/**
+ * Names that all reach this machine (or, from a container, its host). In
+ * test mode they count as ONE host for the same-host block, so `localhost`
+ * and `127.0.0.1` (or `host.docker.internal`) cannot pass for two Odoos.
+ */
+function isLoopbackAlias(host: string): boolean {
+  const h = host.toLowerCase();
+  return (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h === 'host.docker.internal' ||
+    h === '::1' ||
+    h === '0:0:0:0:0:0:0:1' ||
+    h === '0.0.0.0' ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)
+  );
+}
+
+/** Same host for the test-mode block: equal, or both loopback aliases. */
+function sameTestHost(a: string, b: string): boolean {
+  return a === b || (isLoopbackAlias(a) && isLoopbackAlias(b));
+}
+
 /** Host of a URL, lower-case, IPv6 without brackets; `undefined` if unusable. */
 function urlParts(raw: string | undefined): { origin: string; host: string; port: string } | undefined {
   if (!raw) return undefined;
@@ -138,7 +162,7 @@ export function checkWriteTarget(input: WriteTargetInput): WriteTargetVerdict {
     const main = urlParts(input.mainUrl);
     // Fail closed: in test mode a main URL that cannot be read could be the
     // productive host, so the comparison is not skipped.
-    if (!main || main.host === crm.host) return { ok: false, code: 'crm_same_host_test_mode' };
+    if (!main || sameTestHost(main.host, crm.host)) return { ok: false, code: 'crm_same_host_test_mode' };
   }
   return { ok: true, origin: crm.origin, host: crm.host, testMode };
 }
