@@ -184,19 +184,22 @@ describe('CRM scope — no way past a user name through a relation', () => {
   }
 
   it('allows user_id.name and plain user_id by id, not a text on user_id (it would search logins)', async () => {
-    for (const [field, value] of [['user_id.name', 'x'], ['user_id.display_name', 'x'], ['user_id', 7], ['user_id', false], ['user_id', [7, 8]]] as const) {
+    for (const [field, value] of [['user_id.name', 'x'], ['user_id.id', 7], ['user_id', 7], ['user_id', false], ['user_id', [7, 8]]] as const) {
       const outcome = await executeOdoo(
         { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', value]]], kwargs: {} },
         { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.equal(outcome.ok, true, `${field} ${JSON.stringify(value)}`);
     }
-    const text = await executeOdoo(
-      { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[['user_id', '=like', 'adm%']]], kwargs: {} },
-      { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
-    );
-    assert.equal(text.ok, false);
-    if (!text.ok) assert.equal(text.error.kind, 'domain_not_allowed');
+    // A text on user_id, or on its display_name, searches more than the name (the login).
+    for (const leaf of [['user_id', '=like', 'adm%'], ['user_id.display_name', 'ilike', 'adm']]) {
+      const text = await executeOdoo(
+        { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[leaf]], kwargs: {} },
+        { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
+      );
+      assert.equal(text.ok, false, JSON.stringify(leaf));
+      if (!text.ok) assert.equal(text.error.kind, 'domain_not_allowed');
+    }
   });
 
   it('the CRM user rule is the CRM scope\'s; accounting follows a path by its target model (ADR 0424)', async () => {

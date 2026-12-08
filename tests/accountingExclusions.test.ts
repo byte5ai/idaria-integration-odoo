@@ -61,9 +61,12 @@ const JOURNALS = [
 ];
 
 /** What the fake Odoo answers for the filter's own lookups. */
-function odooAnswers(opts: { moves?: number[]; privates?: number[]; homes?: unknown; homeOnly?: number[]; hrInstalled?: number | Error } = {}) {
+function odooAnswers(opts: { moves?: number[]; privates?: number[]; homes?: unknown; homeOnly?: number[]; hrInstalled?: number | Error; analyticItem?: string } = {}) {
   return (req: Sent): unknown => {
     const domain = JSON.stringify(req.positionalArgs[0] ?? []);
+    if (req.model === 'account.analytic.line' && req.method === 'fields_get') {
+      return { [opts.analyticItem ?? 'move_line_id']: { type: 'many2one', relation: 'account.move.line' } };
+    }
     if (req.model === 'ir.model') {
       if (opts.hrInstalled instanceof Error) throw opts.hrInstalled;
       return opts.hrInstalled ?? 1;
@@ -225,9 +228,18 @@ describe('the accounting filter', () => {
       ['move_line_id', '=', false],
       ['move_line_id.move_id', 'not in', [100, 101]],
     ]);
-    const v15 = new AccountingExclusions({ client: fakeOdoo(odooAnswers({ privates: [], homeOnly: [] }), '15.0').client, settings });
+    const v15 = new AccountingExclusions({ client: fakeOdoo(odooAnswers({ privates: [], homeOnly: [], analyticItem: 'move_id' }), '15.0').client, settings });
     const pins = await v15.pinsFor('account.analytic.line');
     assert.deepEqual(pins?.slice(-3), ['|', ['move_id', '=', false], ['move_id.move_id', 'not in', [100, 101]]]);
+  });
+
+  it('refuses analytic lines when the schema names no journal item field, and narrows items by their entry\'s partner (Odoo 16)', async () => {
+    const settings = parsePayrollSettings({ accounts: '4120', journals: 'LOHN' });
+    const unknown = new AccountingExclusions({ client: fakeOdoo(odooAnswers({ analyticItem: 'other_id' })).client, settings });
+    await assert.rejects(unknown.pinsFor('account.analytic.line'));
+    const v16 = new AccountingExclusions({ client: fakeOdoo(odooAnswers(), '16.0').client, settings });
+    const pins = await v16.pinsFor('account.move.line');
+    assert.deepEqual(pins?.slice(-2), [['partner_id', 'not in', [50, 51]], ['move_id.partner_id', 'not in', [50, 51]]]);
   });
 
   it('resolves accounts and journals once per interval, payroll entries on every read', async () => {
