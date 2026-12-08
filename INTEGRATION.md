@@ -72,7 +72,7 @@ interface OdooCrmTool extends LocalSubAgentTool {
 
 | Tool | Offered | Does |
 |---|---|---|
-| `odoo_execute` | always (with the CRM connection) | read-only `execute_kw` in the `crm` scope: `crm.lead`, `crm.stage`, `crm.team`, `crm.tag`, `crm.lost.reason`, `mail.activity.type`, `res.partner`, `res.users` (name only: `fields` from `id`, `name`, `display_name` required; other fields, `read_group`, other fields in domain/order refused and stripped). PII annotations for `partner_id`, `user_id`, `contact_name`, `email_from`, `email`, `phone`, `mobile` |
+| `odoo_execute` | always (with the CRM connection) | read-only `execute_kw` in the `crm` scope: `crm.lead`, `crm.stage`, `crm.team`, `crm.tag`, `crm.lost.reason`, `mail.activity.type`, `res.partner`, `res.users` (name only: `fields` from `id`, `name`, `display_name` required; other fields, `read_group`, other fields in domain/order (keyword or positional) refused and stripped; a CRM domain may not reach past a user's name through `user_id`, `user_ids`, `create_uid`, `write_uid`, `activity_user_id`). PII annotations for `partner_id`, `user_id`, `contact_name`, `email_from`, `email`, `phone`, `mobile` |
 | `odoo_crm_propose_opportunity` | `odoo_crm_writes_enabled` on **and** the guard passes at activation | validates `name`, `partner_id`, `expected_revenue`, `date_deadline`, `description` (nothing else), reads the partner and up to five open duplicates, stores a draft, returns the preview. Writes nothing |
 | `odoo_crm_propose_note` | as above | validates `lead_id`, `text`, reads the lead, stores a draft with the exact body (text + "— erfasst für …" line), returns the preview. Writes nothing |
 | `odoo_crm_confirm` | as above | no arguments. Executes the open draft of the same key, not in the turn that proposed it, after the live guard check; answers with what was written (id, link, fields) |
@@ -95,7 +95,8 @@ Odoo; the plugin never creates it (`crm_tag_missing`).
 call context handed in must equal the one the kernel's `turnContext` service
 states for the turn (`crm_context_mismatch` otherwise); turn id and the
 unattended mark come from `turnContext` only (manifest
-`optional_requires: turnContext@1`). Refused: no `turnContext`
+`optional_requires: turnContext@1`); a placeholder turn id
+(`turnIdIsPlaceholder`, the web chat's outer scope) counts as none. Refused: no `turnContext`
 (`crm_no_turn_context`), no turn id, unattended turn, no agent or caller
 principal (`crm_no_caller`, e.g. a consulted web-chat turn), confirm in the
 proposing turn (`crm_same_turn`). One open draft per key, 15 minutes, used
@@ -110,11 +111,26 @@ host must differ from the `odoo_url` host; the CRM URL must still be the one
 the plugin was activated with. Requests use `redirect: 'manual'`; a redirect
 answer is a failed write. A sent request is never retried.
 
-**Results.** JSON. Success: `{ ok: true, status: 'draft_pending' | 'written' | 'discarded', … }`.
+**Results.** Flat JSON objects, because the privacy shield applies declared
+`piiFields` only to top-level columns and to the columns of one record array:
+
+| Tool | Columns |
+|---|---|
+| propose opportunity | `ok`, `status: 'draft_pending'`, `nothing_written`, `replaced_previous_draft`, `expires_at`, `odoo_host`, `database`, `operation`, `new_name`, `new_partner` (`[id, name]`), `new_expected_revenue`, `new_date_deadline`, `new_description`, `fixed_type`, `fixed_tag`, `fixed_stage`, `fixed_salesperson`, `log_note` (with a `<recorded_for>` placeholder), `recorded_for`, `next_step`, and the record array `duplicates[]` (`duplicate_id`, `duplicate_name`, `duplicate_partner`, `duplicate_stage`, `duplicate_expected_revenue`) |
+| propose note | … `lead_id`, `lead_name`, `lead_partner`, `note_text`, `note_footer` (placeholder), `recorded_for`, `next_step` |
+| confirm | `status: 'written'`, `operation`, `record_model`, `record_id`, `record_url`, the written fields (`name`, `partner`, … or `lead_name`, `lead_partner`, `message_id`, `note_text`), `recorded_for`, for W1 `log_note_id` / `log_note_failed` / `log_note_message` |
+
+Declared PII: `new_partner`, `duplicates[].duplicate_partner`, `lead_partner`,
+`partner`, `recorded_for`. The asking person's name is only in `recorded_for`.
+Text is sent as plain text: `description` (an Html field) is escaped with line
+breaks as `<br>`; a note body is escaped by Odoo 17+ itself and by the plugin on
+older or unknown versions.
+
 Refusal: `{ ok: false, code, message }` with a stable `code` and a fixed
-sentence (ADR 0406); Odoo's own error text goes to the plugin log only. The log
-has one line per proposed, executed, refused, expired and discarded write
-(agent, principal, operation, record id, host), never field values or note text.
+sentence (ADR 0406). The log has one line per proposed, executed, refused,
+expired and discarded write (agent, principal, operation, record id, host) and,
+for a failure, the error class (`odoo.exceptions.AccessError`), never Odoo's
+message text, field values or note text.
 
 ### Odoo rights of the CRM user
 

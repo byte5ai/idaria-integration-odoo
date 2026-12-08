@@ -8,8 +8,16 @@
  * Confirm takes no argument; it executes the open draft of the same key, not
  * in the turn that proposed it, after the live guard check. Discard drops it.
  *
+ * Results are FLAT JSON objects: every preview value is a top-level column,
+ * and the duplicates are the one record array. The privacy shield applies
+ * declared `piiFields` to top-level columns and to the columns of that one
+ * array only (privacy-guard v4 `declaredPii.ts`), so a nested preview would
+ * be masked wholesale or not at all. The asking person's name is its own
+ * column (`recorded_for`), never inside a text column.
+ *
  * Tool results follow ADR 0406 / ADR 0078: a stable `code` and a fixed
- * sentence; Odoo's own error text goes to the log only.
+ * sentence. The log carries codes and error classes, never Odoo's message
+ * text or a field value (ADR 0421 §6).
  */
 
 import type { NativeToolCallContext, WriteCapability } from '@idaria/plugin-api';
@@ -27,11 +35,7 @@ import {
   type CrmNoteDraft,
   type CrmOpportunityDraft,
 } from './crmDrafts.js';
-import {
-  CRM_IDARIA_TAG,
-  CrmWriteError,
-  type CrmWriteClient,
-} from './crmWriteClient.js';
+import { CRM_IDARIA_TAG, CrmWriteClient, CrmWriteError } from './crmWriteClient.js';
 import { checkWriteTarget, type WriteTargetVerdict } from './crmWriteGuard.js';
 
 export const CRM_TOOL_NAMES = {
@@ -56,6 +60,15 @@ export interface CrmLiveSettings {
   readonly mainUrl: string | undefined;
 }
 
+/** What the write client of one draft needs besides the guard and database. */
+export interface CrmWriteConnection {
+  /** `ctx.http` with the rate-limit retry (`odooFetchFromContext`). */
+  readonly fetchImpl: typeof fetch;
+  readonly login: string;
+  readonly apiKey: string;
+  readonly maxBytes: number;
+}
+
 export interface CrmToolDeps {
   /** Read deps over the CRM connection (whitelist, cache, entity refs). */
   readonly read: OdooReadToolDeps;
@@ -66,8 +79,8 @@ export interface CrmToolDeps {
   readonly live: () => CrmLiveSettings;
   /** `odoo_crm_url` at activation: the URL the connection's key belongs to. */
   readonly activationCrmUrl: string;
-  /** A fresh write client for one draft, held to `checkTarget`. */
-  readonly writeClient: (checkTarget: () => WriteTargetVerdict, database: string) => CrmWriteClient;
+  /** Credentials of the CRM connection; the write client is built per draft. */
+  readonly writeConnection: CrmWriteConnection;
   readonly log: (msg: string) => void;
   readonly now?: () => number;
 }
@@ -75,6 +88,9 @@ export interface CrmToolDeps {
 const MAX_NAME = 200;
 const MAX_TEXT = 4000;
 const MAX_DUPLICATES = 5;
+
+/** The log note posted with a created opportunity, before the person's name. */
+const LOG_NOTE_PREFIX = 'Angelegt durch idaria, erfasst für';
 
 const ProposeOpportunityInput = z
   .object({
@@ -102,7 +118,7 @@ const NoArguments = z.object({}).strict();
 const REFUSALS: Record<string, string> = {
   crm_no_turn_context: 'CRM writes need the kernel turn context; this host does not provide it. Nothing was proposed or written.',
   crm_turn_context_unreadable: 'The kernel turn context has an unexpected shape; CRM writes stay closed. Nothing was proposed or written.',
-  crm_no_turn_id: 'This call runs outside a turn of a person. Nothing was proposed or written.',
+  crm_no_turn_id: 'This call runs outside a turn of its own (no turn id). Nothing was proposed or written.',
   crm_unattended: 'This turn runs without a person (routine or trigger). CRM writes need a person who confirms; nothing was proposed or written.',
   crm_no_caller: 'This turn names no person (for example a consultation in the web chat). Only the person who asks can propose and confirm a CRM write; ask them to address the CRM agent directly. Nothing was written.',
   crm_context_mismatch: 'The call context does not match the turn the kernel runs. Nothing was proposed or written.',
@@ -136,17 +152,29 @@ function sameUrl(a: string | undefined, b: string | undefined): boolean {
   return norm(a) === norm(b);
 }
 
+/** A many2one `[id, label]` column (top-level, or of the record array). */
 function m2oPii(path: string): ToolPIIField {
   return { path: `${path}[1]`, idPath: `${path}[0]`, type: 'PERSON' };
 }
 
+/** A scalar person-name column; its value is its own dedup key. */
 function namePii(path: string): ToolPIIField {
   return { path, idPath: path, type: 'PERSON' };
 }
 
 const NEXT_STEP =
-  'Nothing has been written yet. Show this preview to the person unchanged. Only after their reply in a later message, ' +
+  'Nothing has been written yet. Show this preview to the person unchanged. Only after their explicit yes in a later message, ' +
   `call ${CRM_TOOL_NAMES.confirm} (no arguments) to write exactly this, or ${CRM_TOOL_NAMES.discard} to drop it.`;
+
+/** The class of an error for the log, never its message (ADR 0421 §6). */
+function errorClass(err: unknown): string {
+  if (err instanceof CrmWriteError) return `${err.code}: ${err.detail}`;
+  if (err instanceof Error) {
+    const status = (err as { status?: unknown }).status;
+    return typeof status === 'number' ? `${err.name} ${String(status)}` : err.name;
+  }
+  return 'non_error_thrown';
+}
 
 export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
   const now = deps.now ?? Date.now;
@@ -159,7 +187,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
 
   const logWrite = (outcome: string, op: string, call: CrmCall | undefined, extra: string): void => {
     deps.log(
-      `[odoo-crm] write ${outcome} op=${op} agent=${call?.agentSlug ?? '-'} principal=${call?.callerPrincipalId ?? '-'} ${extra}`,
+      `[odoo-crm] write ${outcome} op=${op} agent=${call?.agentSlug ?? '-'} principal=${call?.callerPrincipalId ?? '-'} ${extra}`.trimEnd(),
     );
   };
 
@@ -195,19 +223,15 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
     return { call: resolved.call, target: { host: verdict.host, database } };
   }
 
-  function storeDraft(call: CrmCall, draft: CrmDraft): { replaced: boolean } {
-    return deps.drafts.put(call.key, draft);
-  }
-
   const proposeOpportunity: OdooCrmTool = {
     spec: {
       name: CRM_TOOL_NAMES.proposeOpportunity,
       description: [
         'Propose a new opportunity (crm.lead, type opportunity) in the Odoo CRM. Writes nothing:',
-        'it stores a draft for the person who asked and returns its preview, including up to five open opportunities that look like duplicates.',
-        `Only these fields can be set: name (required), partner_id (an existing customer id read with odoo_execute on res.partner), expected_revenue, date_deadline (YYYY-MM-DD), description.`,
+        'it stores a draft for the person who asked and returns its preview (columns new_*, fixed_*, log_note, recorded_for), with up to five open opportunities that look like duplicates (duplicates[]).',
+        'Only these fields can be set: name (required), partner_id (an existing customer id read with odoo_execute on res.partner), expected_revenue, date_deadline (YYYY-MM-DD), description (plain text).',
         `Fixed by the plugin: type opportunity, tag "${CRM_IDARIA_TAG}", Odoo's first stage, no salesperson, and an internal log note naming the person it was recorded for.`,
-        'A new proposal replaces this person\'s open one. The draft expires after 15 minutes.',
+        "A new proposal replaces this person's open one. The draft expires after 15 minutes.",
       ].join(' '),
       input_schema: {
         type: 'object',
@@ -221,11 +245,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         required: ['name'],
       },
     },
-    piiFields: [
-      namePii('preview.fields.partner.name'),
-      namePii('preview.recorded_for'),
-      m2oPii('preview.duplicates[].partner_id'),
-    ],
+    piiFields: [m2oPii('new_partner'), namePii('recorded_for'), m2oPii('duplicates[].duplicate_partner')],
     async handle(input, context) {
       const op = 'create_opportunity';
       const parsed = ProposeOpportunityInput.safeParse(input);
@@ -268,10 +288,10 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
             ...(v.description !== undefined ? { description: v.description } : {}),
           },
           ...(partnerName !== undefined ? { partnerName } : {}),
-          logNote: `Angelegt durch idaria, erfasst für ${call.recordedFor}.`,
+          logNote: `${LOG_NOTE_PREFIX} ${call.recordedFor}.`,
           duplicates,
         };
-        const { replaced } = storeDraft(call, draft);
+        const { replaced } = deps.drafts.put(call.key, draft);
         logWrite('proposed', op, call, `host=${target.host}`);
         return JSON.stringify({
           ok: true,
@@ -279,11 +299,11 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
           nothing_written: true,
           replaced_previous_draft: replaced,
           expires_at: new Date(draft.expiresAt).toISOString(),
-          preview: opportunityPreview(draft),
+          ...opportunityPreview(draft),
           next_step: NEXT_STEP,
         });
       } catch (err) {
-        deps.log(`[odoo-crm] preview read failed op=${op}: ${errorLine(err)}`);
+        deps.log(`[odoo-crm] preview read failed op=${op}: ${errorClass(err)}`);
         return refusal('crm_read_failed');
       }
     },
@@ -294,9 +314,9 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       name: CRM_TOOL_NAMES.proposeNote,
       description: [
         'Propose an internal log note on one existing CRM record (crm.lead). Writes nothing:',
-        'it stores a draft for the person who asked and returns its preview with the exact text.',
+        'it stores a draft for the person who asked and returns its preview with the exact text (note_text, note_footer, recorded_for).',
         'The note is always an internal log note (no message, no mail to followers); the plugin adds a last line naming the person it was recorded for.',
-        'A new proposal replaces this person\'s open one. The draft expires after 15 minutes.',
+        "A new proposal replaces this person's open one. The draft expires after 15 minutes.",
       ].join(' '),
       input_schema: {
         type: 'object',
@@ -307,7 +327,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         required: ['lead_id', 'text'],
       },
     },
-    piiFields: [m2oPii('preview.lead.partner_id'), namePii('preview.recorded_for')],
+    piiFields: [m2oPii('lead_partner'), namePii('recorded_for')],
     async handle(input, context) {
       const op = 'post_note';
       const parsed = ProposeNoteInput.safeParse(input);
@@ -332,9 +352,10 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
           leadId: parsed.data.lead_id,
           leadName: typeof lead.name === 'string' ? lead.name : String(parsed.data.lead_id),
           leadPartner: lead.partner_id ?? false,
-          body: `${parsed.data.text}\n\n— erfasst für ${call.recordedFor} (idaria)`,
+          text: parsed.data.text,
+          body: `${parsed.data.text}\n\n${noteFooter(call.recordedFor)}`,
         };
-        const { replaced } = storeDraft(call, draft);
+        const { replaced } = deps.drafts.put(call.key, draft);
         logWrite('proposed', op, call, `record=crm.lead/${String(draft.leadId)} host=${target.host}`);
         return JSON.stringify({
           ok: true,
@@ -342,11 +363,11 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
           nothing_written: true,
           replaced_previous_draft: replaced,
           expires_at: new Date(draft.expiresAt).toISOString(),
-          preview: notePreview(draft),
+          ...notePreview(draft),
           next_step: NEXT_STEP,
         });
       } catch (err) {
-        deps.log(`[odoo-crm] preview read failed op=${op}: ${errorLine(err)}`);
+        deps.log(`[odoo-crm] preview read failed op=${op}: ${errorClass(err)}`);
         return refusal('crm_read_failed');
       }
     },
@@ -366,11 +387,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       { dataClass: 'odoo.crm.lead', operation: 'create' },
       { dataClass: 'odoo.mail.message', operation: 'create' },
     ],
-    piiFields: [
-      namePii('written.fields.partner.name'),
-      namePii('written.recorded_for'),
-      m2oPii('written.lead.partner_id'),
-    ],
+    piiFields: [m2oPii('partner'), m2oPii('lead_partner'), namePii('recorded_for')],
     async handle(input, context) {
       if (!NoArguments.safeParse(input ?? {}).success) return refusal('invalid_input');
       const resolved = resolveCrmCall(deps.turns, context);
@@ -401,26 +418,33 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         logWrite('refused', op, call, `code=${verdict.code}`);
         return refusal(verdict.code);
       }
-      const client = deps.writeClient(checkTarget, draft.target.database);
+      const client = new CrmWriteClient({ ...deps.writeConnection, checkTarget, db: draft.target.database });
       try {
         if (draft.kind === 'opportunity') {
           const result = await client.createOpportunity(draft.values, draft.logNote);
           const noteCode = result.noteError?.code;
-          logWrite('executed', op, call, `record=crm.lead/${String(result.leadId)} host=${verdict.host}${noteCode ? ` note=${noteCode}` : ''}`);
-          if (result.noteError) deps.log(`[odoo-crm] log note after create failed: ${result.noteError.detail}`);
+          logWrite(
+            'executed',
+            op,
+            call,
+            `record=crm.lead/${String(result.leadId)} host=${verdict.host}${noteCode ? ` note=${noteCode}` : ''}`,
+          );
+          if (result.noteError) deps.log(`[odoo-crm] log note after create failed: ${errorClass(result.noteError)}`);
           return JSON.stringify({
             ok: true,
             status: 'written',
-            written: {
-              operation: 'create crm.lead (opportunity)',
-              record: { model: 'crm.lead', id: result.leadId, url: leadUrl(verdict.origin, result.leadId) },
-              fields: opportunityFields(draft),
-              recorded_for: draft.recordedFor,
-              log_note:
-                result.noteId !== undefined
-                  ? { id: result.noteId, text: draft.logNote }
-                  : { failed: true, code: noteCode, message: `The opportunity was created (id ${String(result.leadId)}), but the log note naming the person failed: ${REFUSALS[noteCode ?? 'crm_outcome_unknown'] ?? ''}` },
-            },
+            operation: 'create crm.lead (opportunity)',
+            record_model: 'crm.lead',
+            record_id: result.leadId,
+            record_url: leadUrl(verdict.origin, result.leadId),
+            ...opportunityColumns(draft, ''),
+            recorded_for: draft.recordedFor,
+            log_note_id: result.noteId ?? null,
+            log_note_failed: result.noteId === undefined,
+            log_note_message:
+              result.noteId === undefined
+                ? `The opportunity was created (id ${String(result.leadId)}), but the log note naming the person failed: ${REFUSALS[noteCode ?? 'crm_outcome_unknown'] ?? ''}`
+                : null,
           });
         }
         const noteId = await client.postNote(draft.leadId, draft.body);
@@ -428,19 +452,21 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         return JSON.stringify({
           ok: true,
           status: 'written',
-          written: {
-            operation: 'internal log note on crm.lead',
-            record: { model: 'crm.lead', id: draft.leadId, url: leadUrl(verdict.origin, draft.leadId) },
-            lead: { id: draft.leadId, name: draft.leadName, partner_id: draft.leadPartner },
-            message_id: noteId,
-            text: draft.body,
-            recorded_for: draft.recordedFor,
-          },
+          operation: 'internal log note on crm.lead',
+          record_model: 'crm.lead',
+          record_id: draft.leadId,
+          record_url: leadUrl(verdict.origin, draft.leadId),
+          lead_name: draft.leadName,
+          lead_partner: draft.leadPartner,
+          message_id: noteId,
+          note_text: draft.text,
+          note_footer: noteFooter('<recorded_for>'),
+          recorded_for: draft.recordedFor,
         });
       } catch (err) {
         const code = err instanceof CrmWriteError ? (err.guardCode ?? err.code) : 'crm_outcome_unknown';
         logWrite('failed', op, call, `code=${code} host=${verdict.host}`);
-        deps.log(`[odoo-crm] write failed detail: ${err instanceof CrmWriteError ? err.detail : errorLine(err)}`);
+        deps.log(`[odoo-crm] write failed: ${errorClass(err)}`);
         return refusal(code);
       }
     },
@@ -475,48 +501,59 @@ function opOf(draft: CrmDraft): string {
   return draft.kind === 'opportunity' ? 'create_opportunity' : 'post_note';
 }
 
-function opportunityFields(draft: CrmOpportunityDraft): Record<string, unknown> {
+/** The last line of a note; `recordedFor` is a name or the `<recorded_for>` placeholder. */
+function noteFooter(recordedFor: string): string {
+  return `— erfasst für ${recordedFor} (idaria)`;
+}
+
+/** The opportunity's fields as flat columns, `prefix` + field name. */
+function opportunityColumns(draft: CrmOpportunityDraft, prefix: string): Record<string, unknown> {
   const v = draft.values;
   return {
-    name: v.name,
-    partner: v.partnerId !== undefined ? { id: v.partnerId, name: draft.partnerName ?? null } : null,
-    expected_revenue: v.expectedRevenue ?? null,
-    date_deadline: v.dateDeadline ?? null,
-    description: v.description ?? null,
+    [`${prefix}name`]: v.name,
+    [`${prefix}partner`]: v.partnerId !== undefined ? [v.partnerId, draft.partnerName ?? String(v.partnerId)] : null,
+    [`${prefix}expected_revenue`]: v.expectedRevenue ?? null,
+    [`${prefix}date_deadline`]: v.dateDeadline ?? null,
+    [`${prefix}description`]: v.description ?? null,
   };
 }
 
 function opportunityPreview(draft: CrmOpportunityDraft): Record<string, unknown> {
   return {
-    target: { odoo_host: draft.target.host, database: draft.target.database },
+    odoo_host: draft.target.host,
+    database: draft.target.database,
     operation: 'create crm.lead (opportunity)',
-    fields: opportunityFields(draft),
-    fixed: {
-      type: 'opportunity',
-      tags: [CRM_IDARIA_TAG],
-      stage: "Odoo's default (first stage)",
-      salesperson: 'none (unassigned)',
-    },
-    log_note: { kind: 'internal log note (mail.mt_note), no mail', text: draft.logNote },
+    ...opportunityColumns(draft, 'new_'),
+    fixed_type: 'opportunity',
+    fixed_tag: CRM_IDARIA_TAG,
+    fixed_stage: "Odoo's default (first stage)",
+    fixed_salesperson: 'none (unassigned)',
+    log_note: `internal log note (mail.mt_note), no mail: "${LOG_NOTE_PREFIX} <recorded_for>."`,
     recorded_for: draft.recordedFor,
-    duplicates: draft.duplicates,
+    duplicates: draft.duplicates.map((d) => ({
+      duplicate_id: d.id,
+      duplicate_name: d.name,
+      duplicate_partner: d.partner_id,
+      duplicate_stage: d.stage_id,
+      duplicate_expected_revenue: d.expected_revenue,
+    })),
   };
 }
 
 function notePreview(draft: CrmNoteDraft): Record<string, unknown> {
   return {
-    target: { odoo_host: draft.target.host, database: draft.target.database },
+    odoo_host: draft.target.host,
+    database: draft.target.database,
     operation: 'internal log note on crm.lead (mail.mt_note), no mail',
-    lead: { id: draft.leadId, name: draft.leadName, partner_id: draft.leadPartner },
-    text: draft.body,
+    lead_id: draft.leadId,
+    lead_name: draft.leadName,
+    lead_partner: draft.leadPartner,
+    note_text: draft.text,
+    note_footer: noteFooter('<recorded_for>'),
     recorded_for: draft.recordedFor,
   };
 }
 
 function leadUrl(origin: string, id: number): string {
   return `${origin}/web#id=${String(id)}&model=crm.lead&view_type=form`;
-}
-
-function errorLine(err: unknown): string {
-  return (err instanceof Error ? `${err.name}: ${err.message}` : String(err)).slice(0, 300);
 }

@@ -199,6 +199,10 @@ export async function executeOdoo(
     const refusal = checkResUsersRequest(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
+  if (args.scope === 'crm') {
+    const refusal = checkCrmUserTraversal(args);
+    if (refusal !== undefined) return { ok: false, error: refusal };
+  }
 
   // Whitelist cache for slow-changing lookups (chart-of-accounts, journals,
   // departments, fields_get …). We cache **before** red-line stripping so a
@@ -311,12 +315,46 @@ function checkResUsersRequest(args: OdooExecuteArgs): OdooCoreError | undefined 
   for (const field of domains.flatMap((domain) => domainFields(domain))) {
     if (!RES_USERS_ALLOWED_FIELDS.has(firstSegment(field))) return refuse(field);
   }
-  const order = args.kwargs['order'];
-  if (order !== undefined) {
+  // `order` as keyword, or positional: search(domain, offset, limit, order),
+  // search_read(domain, fields, offset, limit, order).
+  const positionalOrder =
+    args.method === 'search' ? args.positionalArgs[3] : args.method === 'search_read' ? args.positionalArgs[4] : undefined;
+  for (const order of [args.kwargs['order'], positionalOrder]) {
+    if (order === undefined || order === null || order === false) continue;
     if (typeof order !== 'string') return refuse('(order)');
     for (const part of order.split(',')) {
       const field = part.trim().split(/\s+/)[0] ?? '';
-      if (field !== '' && !RES_USERS_ALLOWED_FIELDS.has(field)) return refuse(field);
+      if (field !== '' && !RES_USERS_ALLOWED_FIELDS.has(firstSegment(field))) return refuse(field);
+    }
+  }
+  return undefined;
+}
+
+/** Fields of CRM-scope models that point to `res.users`. */
+const CRM_USER_RELATIONS: ReadonlySet<string> = new Set([
+  'user_id',
+  'user_ids',
+  'create_uid',
+  'write_uid',
+  'activity_user_id',
+]);
+
+/**
+ * In the CRM scope a domain may not reach past a user's name through a
+ * relation (`user_id.login`, `create_uid.email` …): that would read
+ * `res.users` fields the name-only rule keeps closed, as an existence test.
+ * `user_id.name` / `user_id.display_name` / `user_id.id` stay allowed.
+ */
+function checkCrmUserTraversal(args: OdooExecuteArgs): OdooCoreError | undefined {
+  const domains = [args.kwargs['domain'], args.method === 'read' ? undefined : args.positionalArgs[0]];
+  for (const field of domains.flatMap((domain) => domainFields(domain))) {
+    const segments = field.split('.');
+    for (let i = 0; i < segments.length - 1; i += 1) {
+      if (!CRM_USER_RELATIONS.has(segments[i] ?? '')) continue;
+      const rest = segments.slice(i + 1);
+      if (rest.length !== 1 || !RES_USERS_ALLOWED_FIELDS.has(rest[0] ?? '')) {
+        return { kind: 'field_not_allowed', model: args.model, field };
+      }
     }
   }
   return undefined;

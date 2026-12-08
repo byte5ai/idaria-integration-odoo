@@ -70,7 +70,7 @@ export type { OdooAgentToolkit } from './agentToolkit.js';
 export { buildOdooCrmToolkit, isSameOdooDatabase } from './crm/crmToolkit.js';
 export type { OdooCrmAgentToolkit } from './crm/crmToolkit.js';
 export { createCrmWriteTools, CRM_TOOL_NAMES } from './crm/crmTools.js';
-export type { CrmLiveSettings, CrmToolDeps, OdooCrmTool } from './crm/crmTools.js';
+export type { CrmLiveSettings, CrmToolDeps, CrmWriteConnection, OdooCrmTool } from './crm/crmTools.js';
 export { CrmDraftStore, CRM_DRAFT_TTL_MS, CRM_DRAFT_MAX_OPEN } from './crm/crmDrafts.js';
 export type { CrmDraft } from './crm/crmDrafts.js';
 export { readTurnScope, resolveCrmCall } from './crm/crmCallContext.js';
@@ -82,12 +82,8 @@ export {
   parseWriteHosts,
 } from './crm/crmWriteGuard.js';
 export type { CrmWriteGuardCode, WriteTargetVerdict } from './crm/crmWriteGuard.js';
-export {
-  CrmWriteClient,
-  CrmWriteError,
-  CRM_IDARIA_TAG,
-  CRM_OPPORTUNITY_FIELD_ALLOWLIST,
-} from './crm/crmWriteClient.js';
+// The write client itself is not exported: only a confirmed draft reaches it.
+export { CRM_IDARIA_TAG, CRM_OPPORTUNITY_FIELD_ALLOWLIST, plainTextToHtml } from './crm/crmWriteClient.js';
 export type { CrmOpportunityValues, CrmWriteErrorCode } from './crm/crmWriteClient.js';
 export { CRM_SETUP_KEYS } from './crm/crmSettings.js';
 

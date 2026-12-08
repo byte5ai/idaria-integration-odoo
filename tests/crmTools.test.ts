@@ -5,7 +5,6 @@ import {
   buildOdooCrmToolkit,
   CRM_DRAFT_TTL_MS,
   CrmDraftStore,
-  CrmWriteClient,
   resolveCrmCall,
   type CrmLiveSettings,
   type CrmTurnContextSource,
@@ -36,7 +35,7 @@ interface Harness {
   rpc: RpcCall[];
   reads: Array<{ model: string; method: string }>;
   logs: string[];
-  turn: { turnId?: string; mcpUnattended?: boolean; toolCall?: NativeToolCallContext } | undefined;
+  turn: { turnId?: string; turnIdIsPlaceholder?: boolean; mcpUnattended?: boolean; toolCall?: NativeToolCallContext } | undefined;
   live: { -readonly [K in keyof CrmLiveSettings]: CrmLiveSettings[K] };
   clock: { now: number };
   respond: (call: RpcCall) => Response | Promise<Response>;
@@ -56,7 +55,10 @@ function rpcResult(result: unknown): Response {
   return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, result }), { status: 200 });
 }
 
+let serverVersion: unknown = { server_version_info: [17, 0, 0, 'final', 0] };
+
 function defaultRespond(call: RpcCall): Response {
+  if (call.service === 'common' && call.method === 'version') return rpcResult(serverVersion);
   if (call.service === 'common') return rpcResult(7);
   if (call.kwMethod === 'search') return rpcResult([42]);
   if (call.kwMethod === 'create') return rpcResult(101);
@@ -109,8 +111,7 @@ function harness(opts: { writesEnabled?: boolean; turns?: boolean } = {}): Harne
       turns: opts.turns === false ? undefined : turns,
       live: () => ({ ...h.live }),
       activationCrmUrl: CRM_URL,
-      writeClient: (checkTarget, database) =>
-        new CrmWriteClient({ fetchImpl, checkTarget, db: database, login: 'crm@example.com', apiKey: 'k', maxBytes: 500_000 }),
+      writeConnection: { fetchImpl, login: 'crm@example.com', apiKey: 'k', maxBytes: 500_000 },
       log: (msg) => {
         h.logs.push(msg);
       },
@@ -168,19 +169,30 @@ describe('propose → confirm (W1 opportunity)', () => {
     assert.equal(proposed.ok, true);
     assert.equal(proposed['nothing_written'], true);
     assert.equal(h.rpc.length, 0, 'propose sends nothing over the write path');
-    const preview = proposed['preview'] as Record<string, unknown>;
-    assert.deepEqual(preview['target'], { odoo_host: 'host.docker.internal', database: 'idaria_crm_test' });
-    assert.deepEqual((preview['fields'] as Record<string, unknown>)['partner'], { id: 5, name: 'ACME GmbH' });
-    assert.equal((preview['duplicates'] as unknown[]).length, 1);
-    assert.equal(preview['recorded_for'], 'Anna Beispiel');
+    // Flat: every preview value is a top-level column, duplicates the one record array.
+    assert.equal(proposed['odoo_host'], 'host.docker.internal');
+    assert.equal(proposed['database'], 'idaria_crm_test');
+    assert.equal(proposed['new_name'], 'Workshop Q1');
+    assert.deepEqual(proposed['new_partner'], [5, 'ACME GmbH']);
+    assert.equal(proposed['new_expected_revenue'], 20000);
+    assert.equal(proposed['recorded_for'], 'Anna Beispiel');
+    assert.deepEqual(proposed['duplicates'], [
+      { duplicate_id: 70, duplicate_name: 'Workshop Q1', duplicate_partner: [5, 'ACME GmbH'], duplicate_stage: [1, 'New'], duplicate_expected_revenue: 1000 },
+    ]);
+    for (const [key, value] of Object.entries(proposed)) {
+      if (key === 'duplicates') continue;
+      assert.ok(value === null || typeof value !== 'object' || (Array.isArray(value) && value.length === 2), `column ${key} is nested`);
+      if (key !== 'recorded_for') assert.doesNotMatch(JSON.stringify(value), /Anna Beispiel/, `caller name in ${key}`);
+    }
 
     nextTurn(h);
     const written = await call(h, 'odoo_crm_confirm', {});
     assert.equal(written.ok, true, JSON.stringify(written));
-    const w = written['written'] as { record: { id: number; url: string }; log_note: { id: number } };
-    assert.equal(w.record.id, 101);
-    assert.equal(w.record.url, `${CRM_URL}/web#id=101&model=crm.lead&view_type=form`);
-    assert.equal(w.log_note.id, 9001);
+    assert.equal(written['record_id'], 101);
+    assert.equal(written['record_url'], `${CRM_URL}/web#id=101&model=crm.lead&view_type=form`);
+    assert.equal(written['log_note_id'], 9001);
+    assert.deepEqual(written['partner'], [5, 'ACME GmbH']);
+    assert.equal(written['recorded_for'], 'Anna Beispiel');
 
     const [create, post] = writes(h);
     assert.equal(create?.model, 'crm.lead');
@@ -208,6 +220,15 @@ describe('propose → confirm (W1 opportunity)', () => {
     }
     assert.ok(h.logs.some((l) => l.includes('write executed op=create_opportunity') && l.includes('record=crm.lead/101')));
     assert.ok(!h.logs.some((l) => l.includes('Workshop Q1')), 'no field values in the log');
+  });
+
+  it('sends the description as escaped HTML (crm.lead.description is an Html field)', async () => {
+    const h = harness();
+    await call(h, 'odoo_crm_propose_opportunity', { name: 'X', description: 'Zeile 1\n<a href="https://evil.example">klick</a>' });
+    nextTurn(h);
+    await call(h, 'odoo_crm_confirm', {});
+    const vals = writes(h)[0]?.args?.[0] as Record<string, unknown>;
+    assert.equal(vals['description'], '<p>Zeile 1<br>&lt;a href=&quot;https://evil.example&quot;&gt;klick&lt;/a&gt;</p>');
   });
 
   it('refuses a confirm in the turn that proposed and keeps the draft', async () => {
@@ -295,6 +316,30 @@ describe('propose → confirm (W2 note)', () => {
     assert.ok(!JSON.stringify(h.rpc).includes('mt_comment'));
   });
 
+  it('the preview keeps the caller name out of the text columns', async () => {
+    const h = harness();
+    const proposed = await call(h, 'odoo_crm_propose_note', { lead_id: 77, text: 'Rückruf' });
+    assert.equal(proposed['note_text'], 'Rückruf');
+    assert.equal(proposed['note_footer'], '— erfasst für <recorded_for> (idaria)');
+    assert.equal(proposed['recorded_for'], 'Anna Beispiel');
+    assert.deepEqual(proposed['lead_partner'], [5, 'ACME GmbH']);
+  });
+
+  it('escapes the note body itself on Odoo before 17 and on an unknown version', async () => {
+    for (const version of [{ server_version_info: [16, 0] }, 'garbage']) {
+      serverVersion = version;
+      const h = harness();
+      await call(h, 'odoo_crm_propose_note', { lead_id: 77, text: '<img src="https://evil.example/p.gif">\nzwei' });
+      nextTurn(h);
+      assert.equal((await call(h, 'odoo_crm_confirm', {})).ok, true);
+      assert.equal(
+        writes(h)[0]?.kwargs?.['body'],
+        '<p>&lt;img src=&quot;https://evil.example/p.gif&quot;&gt;<br>zwei<br><br>— erfasst für Anna Beispiel (idaria)</p>',
+      );
+    }
+    serverVersion = { server_version_info: [17, 0, 0, 'final', 0] };
+  });
+
   it('a note input cannot carry a subtype, recipients or another model', async () => {
     const h = harness();
     for (const extra of [{ subtype_xmlid: 'mail.mt_comment' }, { partner_ids: [3] }, { model: 'res.partner' }]) {
@@ -359,13 +404,17 @@ describe('the guard and the switch are read live', () => {
     await call(h, 'odoo_crm_propose_opportunity', { name: 'X' });
     h.respond = (c) =>
       c.kwMethod === 'create'
-        ? new Response(JSON.stringify({ jsonrpc: '2.0', error: { data: { message: 'AccessError: secret detail' } } }), { status: 200 })
+        ? new Response(
+            JSON.stringify({ jsonrpc: '2.0', error: { data: { name: 'odoo.exceptions.AccessError', message: 'secret detail' } } }),
+            { status: 200 },
+          )
         : defaultRespond(c);
     nextTurn(h);
     const refused = await call(h, 'odoo_crm_confirm', {});
     assert.equal(refused.code, 'crm_odoo_refused');
     assert.doesNotMatch(JSON.stringify(refused), /secret detail/, 'Odoo text stays in the log (ADR 0406)');
-    assert.ok(h.logs.some((l) => l.includes('secret detail')));
+    assert.ok(!h.logs.some((l) => l.includes('secret detail')), 'Odoo message text never logged (ADR 0421 §6)');
+    assert.ok(h.logs.some((l) => l.includes('odoo.exceptions.AccessError')));
     nextTurn(h, PERSON_A, 't3');
     assert.equal((await call(h, 'odoo_crm_confirm', {})).code, 'crm_no_open_draft');
   });
@@ -389,9 +438,8 @@ describe('the guard and the switch are read live', () => {
     nextTurn(h);
     const written = await call(h, 'odoo_crm_confirm', {});
     assert.equal(written.ok, true);
-    const note = (written['written'] as { log_note: { failed?: boolean; message?: string } }).log_note;
-    assert.equal(note.failed, true);
-    assert.match(note.message ?? '', /id 101/);
+    assert.equal(written['log_note_failed'], true);
+    assert.match(String(written['log_note_message']), /id 101/);
   });
 });
 
@@ -428,6 +476,14 @@ describe('who may propose and confirm (ADR 0421 §2–§4)', () => {
     assert.equal((await call(h, 'odoo_crm_propose_opportunity', { name: 'X' })).code, 'crm_unattended');
     h.turn = { toolCall: PERSON_A };
     assert.equal((await call(h, 'odoo_crm_propose_opportunity', { name: 'X' })).code, 'crm_no_turn_id');
+  });
+
+  it('treats a placeholder turn id (web chat outer scope) as no turn id', async () => {
+    const h = harness();
+    h.turn = { turnId: 'http-chat-s1', turnIdIsPlaceholder: true, toolCall: PERSON_A } as Harness['turn'];
+    assert.equal((await call(h, 'odoo_crm_propose_opportunity', { name: 'X' })).code, 'crm_no_turn_id');
+    h.turn = { turnId: 't1', turnIdIsPlaceholder: 'yes', toolCall: PERSON_A } as unknown as Harness['turn'];
+    assert.equal((await call(h, 'odoo_crm_propose_opportunity', { name: 'X' })).code, 'crm_turn_context_unreadable');
   });
 
   it('refuses a consulted web-chat turn without a caller principal', async () => {
