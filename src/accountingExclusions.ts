@@ -9,10 +9,10 @@
  * `read` are narrowed the same way), so search results, counts and
  * `read_group` sums leave out:
  *
- *  - payroll accounts: the configured account codes, or, when none are
- *    configured, every account named like a payroll account (German and
- *    English charts) — with a setup notice;
- *  - payroll journals: the configured journal codes, or by name likewise;
+ *  - payroll accounts: the configured account codes, and always every account
+ *    named like a payroll account (German and English charts); a setup notice
+ *    while no codes are configured or the configured ones match nothing;
+ *  - payroll journals: the configured journal codes and by name likewise;
  *  - every journal entry in a payroll journal or with a line on a payroll
  *    account, and its lines and payments;
  *  - private employee contacts (Odoo 16 and older): partners of type
@@ -129,24 +129,38 @@ export function parsePayrollSettings(raw: { readonly accounts: unknown; readonly
   };
 }
 
+/** Configured payroll codes that match no account or journal in Odoo. */
+export interface UnmatchedPayrollCodes {
+  readonly accounts: boolean;
+  readonly journals: boolean;
+}
+
 /**
- * The setup notice while payroll accounts or journals are recognised by name
- * (no codes configured, or an entry that is not a code), else `undefined`.
+ * The setup notice, else `undefined`: while no codes are configured, while an
+ * entry is not a code, and while configured codes match nothing in Odoo.
+ * Payroll accounts and journals are recognised by name in every case.
  */
-export function payrollSetupNotice(settings: PayrollSettings): PluginActionStatus | undefined {
-  const invalid = settings.invalid.length > 0;
-  if (settings.accounts !== undefined && settings.journals !== undefined && !invalid) return undefined;
+export function payrollSetupNotice(
+  settings: PayrollSettings,
+  unmatched: UnmatchedPayrollCodes = { accounts: false, journals: false },
+): PluginActionStatus | undefined {
+  const notice = (detail: string): PluginActionStatus => ({ state: 'needs_action', title: 'Lohnkonten festlegen', detail });
+  if (unmatched.accounts || unmatched.journals) {
+    const keys = [
+      ...(unmatched.accounts ? [PAYROLL_SETUP_KEYS.accounts] : []),
+      ...(unmatched.journals ? [PAYROLL_SETUP_KEYS.journals] : []),
+    ];
+    return notice(`Die eingetragenen Codes (${keys.join(', ')}) treffen kein Konto bzw. Journal in Odoo; Lohnkonten und -journale werden bis zur Korrektur nur am Namen erkannt.`);
+  }
+  if (settings.invalid.length > 0) {
+    return notice(`Lohnkonten/-journale: ${String(settings.invalid.length)} Eintrag/Einträge sind kein Code, Präfix oder Bereich.`);
+  }
   const missing = [
     ...(settings.accounts === undefined ? [PAYROLL_SETUP_KEYS.accounts] : []),
     ...(settings.journals === undefined ? [PAYROLL_SETUP_KEYS.journals] : []),
   ];
-  return {
-    state: 'needs_action',
-    title: 'Lohnkonten festlegen',
-    detail: invalid
-      ? `Lohnkonten/-journale: ${String(settings.invalid.length)} Eintrag/Einträge sind kein Code, Präfix oder Bereich; bis zur Korrektur werden Lohnkonten und -journale zusätzlich am Namen erkannt.`
-      : `Lohnkonten und -journale werden am Namen erkannt und aus der Buchhaltung ausgeblendet. Bitte in den Einstellungen festlegen (${missing.join(', ')}).`,
-  };
+  if (missing.length === 0) return undefined;
+  return notice(`Lohnkonten und -journale werden am Namen erkannt und aus der Buchhaltung ausgeblendet. Bitte in den Einstellungen festlegen (${missing.join(', ')}).`);
 }
 
 function matchesCode(code: string, pattern: CodePattern): boolean {
@@ -164,13 +178,17 @@ function matchesCode(code: string, pattern: CodePattern): boolean {
 
 /** Name parts of payroll accounts (German and English charts); searched with `ilike`. */
 const ACCOUNT_NAME_PARTS = [
-  'lohn', 'löhne', 'loehne', 'gehalt', 'gehälter', 'gehaelter', 'payroll', 'salar', 'wage',
-  'sozialversicherung', 'soziale abgaben', 'soziale aufwendungen', 'berufsgenossenschaft',
-  'vermögenswirksam', 'altersversorgung', 'social security',
+  'lohn', 'löhne', 'loehne', 'gehalt', 'gehälter', 'gehaelter', 'tantieme', 'mitunternehmer', 'aushilfe',
+  'krankengeld', 'versorgungskasse', 'unterstützung', 'unterstuetzung', 'sozialversicherung', 'soziale',
+  'sozialen sicherheit', 'berufsgenossenschaft', 'vermögenswirksam', 'vermögensbildung', 'altersversorgung',
+  'payroll', 'salar', 'wage', 'social security', 'pension',
 ];
-/** The same, as a check on the names found (`wage` only as a word: not `Kraftwagen`). */
+/**
+ * The same, as a check on the names found: `wage` only as a word (not
+ * `Kraftwagen`), `lohn` not as contract work (`Lohnfertigung`, `Lohnarbeiten`).
+ */
 const ACCOUNT_NAME_RE =
-  /lohn|löhne|loehne|gehalt|gehälter|gehaelter|payroll|salar|\bwages?\b|sozialversicherung|soziale (?:abgaben|aufwendungen)|berufsgenossenschaft|vermögenswirksam|altersversorgung|social security/i;
+  /lohn(?!fertigung|arbeit|bearbeitung|veredel)|löhne|loehne|gehalt|gehälter|gehaelter|tantieme|mitunternehmer|aushilfe|krankengeld|versorgungskasse|unterst(?:ü|ue)tzung|sozialversicherung|soziale (?:abgaben|aufwendungen)|sozialen sicherheit|berufsgenossenschaft|vermögenswirksam|vermögensbildung|altersversorgung|payroll|salar|\bwages?\b|social security|pension/i;
 
 const JOURNAL_NAME_PARTS = ['lohn', 'gehalt', 'payroll', 'salar', 'paie'];
 const JOURNAL_NAME_RE = /lohn|gehalt|payroll|salar|\bpaie\b/i;
@@ -203,9 +221,11 @@ export function odooMajorVersion(version: OdooServerVersion): number | undefined
   return match ? Number(match[1]) : undefined;
 }
 
-/** Whether `err` says the model `hr.employee` does not exist (no HR app). */
-function isMissingEmployeeModel(err: unknown): boolean {
-  return err instanceof Error && /^\W*hr\.employee\W*$/.test(err.message);
+/** What a failed lookup is logged as: its kind and status, at most 200 characters of its message. */
+function describeFailure(err: unknown): string {
+  if (!(err instanceof Error)) return typeof err;
+  const status = (err as { status?: unknown }).status;
+  return `${err.name}${typeof status === 'number' ? ` ${String(status)}` : ''}: ${err.message.slice(0, 200)}`;
 }
 
 interface Structure {
@@ -213,18 +233,26 @@ interface Structure {
   readonly journals: readonly number[];
   /** Odoo 16 and older: private contacts are partners. */
   readonly privatePartners: boolean;
+  /** Whether the HR app is installed (`hr.employee` exists). */
+  readonly employees: boolean;
 }
 
 export interface AccountingExclusionsOptions {
   readonly client: Pick<OdooClient, 'execute' | 'version'>;
   readonly settings: PayrollSettings;
   readonly now?: () => number;
+  /** Server log for failed lookups; never record data. */
+  readonly log?: (message: string) => void;
+  /** Called after each lookup of accounts and journals with configured codes that matched nothing. */
+  readonly onUnmatched?: (unmatched: UnmatchedPayrollCodes) => void;
 }
 
 export class AccountingExclusions implements AccountingFilter {
   private readonly client: Pick<OdooClient, 'execute' | 'version'>;
   private readonly settings: PayrollSettings;
   private readonly now: () => number;
+  private readonly log: (message: string) => void;
+  private readonly onUnmatched: ((unmatched: UnmatchedPayrollCodes) => void) | undefined;
   private structure: { readonly at: number; readonly value: Promise<Structure> } | undefined;
   private readonly inflight = new Map<string, Promise<readonly number[]>>();
 
@@ -232,15 +260,8 @@ export class AccountingExclusions implements AccountingFilter {
     this.client = opts.client;
     this.settings = opts.settings;
     this.now = opts.now ?? Date.now;
-  }
-
-  /** Whether accounts or journals are recognised by name, for want of a setting. */
-  get recognisesByName(): { readonly accounts: boolean; readonly journals: boolean } {
-    const invalid = this.settings.invalid.length > 0;
-    return {
-      accounts: this.settings.accounts === undefined || invalid,
-      journals: this.settings.journals === undefined || invalid,
-    };
+    this.log = opts.log ?? (() => undefined);
+    this.onUnmatched = opts.onUnmatched;
   }
 
   async pinsFor(model: string): Promise<readonly DomainTerm[] | undefined> {
@@ -298,21 +319,40 @@ export class AccountingExclusions implements AccountingFilter {
     const entry = { at: this.now(), value };
     this.structure = entry;
     // A failed load is not kept: the next read tries again.
-    value.catch(() => {
+    value.catch((err: unknown) => {
+      this.log(`[odoo] accounting filter: lookup of payroll accounts and journals failed (${describeFailure(err)})`);
       if (this.structure === entry) this.structure = undefined;
     });
     return value;
   }
 
   private async loadStructure(): Promise<Structure> {
-    const byName = this.recognisesByName;
     const [accounts, journals, major] = await Promise.all([
-      this.payrollAccounts(byName.accounts),
-      this.payrollJournals(byName.journals),
+      this.payrollAccounts(),
+      this.payrollJournals(),
       this.client.version().then(odooMajorVersion),
     ]);
+    this.onUnmatched?.({ accounts: accounts.unmatched, journals: journals.unmatched });
     // An unknown version is treated as an old one: more is left out, not less.
-    return { accounts, journals, privatePartners: major === undefined || major <= 16 };
+    const privatePartners = major === undefined || major <= 16;
+    return {
+      accounts: accounts.ids,
+      journals: journals.ids,
+      privatePartners,
+      employees: privatePartners && (await this.modelExists('hr.employee')),
+    };
+  }
+
+  /** Whether `model` is installed, from `ir.model`: no guessing from an error text. */
+  private async modelExists(model: string): Promise<boolean> {
+    const count = await this.client.execute({
+      model: 'ir.model',
+      method: 'search_count',
+      positionalArgs: [[['model', '=', model]]],
+      kwargs: {},
+    });
+    if (typeof count !== 'number') throw new Error('unexpected Odoo answer');
+    return count > 0;
   }
 
   private async search(model: string, domain: unknown[], fields: string[]): Promise<Array<Record<string, unknown>>> {
@@ -321,46 +361,56 @@ export class AccountingExclusions implements AccountingFilter {
     );
   }
 
-  private async payrollAccounts(byName: boolean): Promise<readonly number[]> {
+  /** Configured codes and, always, names. `unmatched`: codes configured, none found. */
+  private async payrollAccounts(): Promise<{ readonly ids: readonly number[]; readonly unmatched: boolean }> {
     const ids = new Set<number>();
     const patterns = this.settings.accounts;
+    let unmatched = false;
     if (patterns !== undefined) {
       for (const row of await this.search('account.account', [], ['code'])) {
         const code = typeof row['code'] === 'string' ? row['code'] : '';
         if (patterns.some((p) => matchesCode(code, p))) ids.add(Number(row['id']));
       }
+      unmatched = ids.size === 0;
     }
-    if (byName) {
+    {
       const domain = anyOf(ACCOUNT_NAME_PARTS.map((part): DomainTerm => ['name', 'ilike', part]));
       for (const row of await this.search('account.account', domain, ['name'])) {
         if (typeof row['name'] === 'string' && ACCOUNT_NAME_RE.test(row['name'])) ids.add(Number(row['id']));
       }
     }
-    return [...ids].sort((a, b) => a - b);
+    return { ids: [...ids].sort((a, b) => a - b), unmatched };
   }
 
-  private async payrollJournals(byName: boolean): Promise<readonly number[]> {
+  private async payrollJournals(): Promise<{ readonly ids: readonly number[]; readonly unmatched: boolean }> {
     const ids = new Set<number>();
     const codes = this.settings.journals;
+    let unmatched = false;
     if (codes !== undefined) {
       for (const row of await this.search('account.journal', [], ['code'])) {
         if (typeof row['code'] === 'string' && codes.includes(row['code'].toUpperCase())) ids.add(Number(row['id']));
       }
+      unmatched = ids.size === 0;
     }
-    if (byName) {
+    {
       const domain = anyOf(JOURNAL_NAME_PARTS.map((part): DomainTerm => ['name', 'ilike', part]));
       for (const row of await this.search('account.journal', domain, ['name'])) {
         if (typeof row['name'] === 'string' && JOURNAL_NAME_RE.test(row['name'])) ids.add(Number(row['id']));
       }
     }
-    return [...ids].sort((a, b) => a - b);
+    return { ids: [...ids].sort((a, b) => a - b), unmatched };
   }
 
   /** Concurrent reads share one lookup; each new read starts a fresh one. */
   private shared(key: string, load: () => Promise<readonly number[]>): Promise<readonly number[]> {
     const running = this.inflight.get(key);
     if (running) return running;
-    const value = load().finally(() => this.inflight.delete(key));
+    const value = load()
+      .catch((err: unknown) => {
+        this.log(`[odoo] accounting filter: lookup of ${key} failed (${describeFailure(err)})`);
+        throw err;
+      })
+      .finally(() => this.inflight.delete(key));
     this.inflight.set(key, value);
     return value;
   }
@@ -382,22 +432,21 @@ export class AccountingExclusions implements AccountingFilter {
   /** Odoo 16 and older: private contacts, and employee home addresses that serve as nothing else. */
   private privatePartners(): Promise<readonly number[]> {
     return this.shared('partners', async () => {
-      if (!(await this.currentStructure()).privatePartners) return [];
+      const structure = await this.currentStructure();
+      if (!structure.privatePartners) return [];
       const ids = new Set(idsOf(await this.client.execute({
         model: 'res.partner',
         method: 'search',
         positionalArgs: [[['type', '=', 'private']]],
         kwargs: { ...ALL_RECORDS },
       })));
-      let homes: number[] = [];
-      try {
-        homes = (await this.search('hr.employee', [['address_home_id', '!=', false]], ['address_home_id']))
-          .map((row) => row['address_home_id'])
-          .filter((value): value is [number, string] => Array.isArray(value) && typeof value[0] === 'number')
-          .map((value) => value[0]);
-      } catch (err) {
-        if (!isMissingEmployeeModel(err)) throw err;
-      }
+      // Without the HR app there are no employees, so no home addresses.
+      const homes = structure.employees
+        ? (await this.search('hr.employee', [['address_home_id', '!=', false]], ['address_home_id']))
+            .map((row) => row['address_home_id'])
+            .filter((value): value is [number, string] => Array.isArray(value) && typeof value[0] === 'number')
+            .map((value) => value[0])
+        : [];
       if (homes.length > 0) {
         const only = await this.client.execute({
           model: 'res.partner',

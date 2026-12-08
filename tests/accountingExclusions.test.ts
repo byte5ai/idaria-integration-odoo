@@ -51,6 +51,7 @@ const CHART = [
   { id: 4, code: '1740', name: 'Verbindlichkeiten aus Lohn und Gehalt' },
   { id: 5, code: '4530', name: 'Laufende Kraftwagenkosten' },
   { id: 6, code: '1200', name: 'Bank' },
+  { id: 7, code: '3100', name: 'Fremdleistungen Lohnfertigung' },
 ];
 const JOURNALS = [
   { id: 10, code: 'BNK1', name: 'Bank' },
@@ -59,10 +60,15 @@ const JOURNALS = [
 ];
 
 /** What the fake Odoo answers for the filter's own lookups. */
-function odooAnswers(opts: { moves?: number[]; privates?: number[]; homes?: unknown; homeOnly?: number[] } = {}) {
+function odooAnswers(opts: { moves?: number[]; privates?: number[]; homes?: unknown; homeOnly?: number[]; hrInstalled?: number | Error } = {}) {
   return (req: Sent): unknown => {
     const domain = JSON.stringify(req.positionalArgs[0] ?? []);
+    if (req.model === 'ir.model') {
+      if (opts.hrInstalled instanceof Error) throw opts.hrInstalled;
+      return opts.hrInstalled ?? 1;
+    }
     if (req.model === 'account.account' && req.method === 'search_read') {
+      // As Odoo's ilike would: every name containing a part, contract work included.
       return domain.includes('ilike') ? CHART.filter((a) => /lohn|gehalt|gehälter|wage/i.test(a.name)) : CHART;
     }
     if (req.model === 'account.journal' && req.method === 'search_read') {
@@ -101,6 +107,14 @@ describe('payroll setup', () => {
     assert.deepEqual(settings.invalid, ['4100-41999', '41%']);
   });
 
+  it('shows a notice while configured codes match nothing', () => {
+    const settings = parsePayrollSettings({ accounts: '9999', journals: 'LOHN' });
+    assert.equal(payrollSetupNotice(settings), undefined);
+    const notice = payrollSetupNotice(settings, { accounts: true, journals: false });
+    assert.equal(notice?.state, 'needs_action');
+    assert.match(notice?.detail ?? '', /odoo_payroll_accounts/);
+  });
+
   it('shows a setup notice while payroll is recognised by name', () => {
     const notice = payrollSetupNotice(parsePayrollSettings({ accounts: '', journals: 'LOHN' }));
     assert.equal(notice?.state, 'needs_action');
@@ -112,7 +126,7 @@ describe('payroll setup', () => {
   it('restores the notice, not ok, once the connection is fine again', () => {
     const reported: unknown[] = [];
     const notice = payrollSetupNotice(parsePayrollSettings({ accounts: '', journals: '' }));
-    const observer = createAuthStatusReporter({ report: (s) => void reported.push(s), clear: () => undefined }, notice);
+    const observer = createAuthStatusReporter({ report: (s) => void reported.push(s), clear: () => undefined }, () => notice);
     observer.onAuthRejected();
     observer.onAuthAccepted();
     assert.deepEqual(reported, [{ state: 'error' }, notice]);
@@ -143,12 +157,24 @@ describe('the accounting filter', () => {
     assert.equal(sent.some((s) => s.model === 'hr.employee' || s.model === 'res.partner'), false);
   });
 
-  it('recognises payroll accounts and journals by name when none are configured, not a Kraftwagen', async () => {
+  it('recognises payroll accounts and journals by name when none are configured, not a Kraftwagen or Lohnfertigung', async () => {
     const { client } = fakeOdoo(odooAnswers());
     const filter = new AccountingExclusions({ client, settings: parsePayrollSettings({ accounts: '', journals: '' }) });
-    assert.deepEqual(filter.recognisesByName, { accounts: true, journals: true });
     assert.deepEqual(await filter.pinsFor('account.account'), [['id', 'not in', [1, 3, 4]]]);
     assert.deepEqual(await filter.pinsFor('account.journal'), [['id', 'not in', [11]]]);
+  });
+
+  it('recognises by name in addition to wrong codes, and reports codes that match nothing', async () => {
+    const { client } = fakeOdoo(odooAnswers());
+    const reported: unknown[] = [];
+    const filter = new AccountingExclusions({
+      client,
+      settings: parsePayrollSettings({ accounts: '9999', journals: 'XX' }),
+      onUnmatched: (u) => void reported.push(u),
+    });
+    assert.deepEqual(await filter.pinsFor('account.account'), [['id', 'not in', [1, 3, 4]]]);
+    assert.deepEqual(await filter.pinsFor('account.journal'), [['id', 'not in', [11]]]);
+    assert.deepEqual(reported, [{ accounts: true, journals: true }]);
   });
 
   it('Odoo 16: excludes private partners and home addresses that serve as nothing else', async () => {
@@ -167,13 +193,26 @@ describe('the accounting filter', () => {
     ]);
   });
 
-  it('Odoo 16 without the HR app: private partners only; any other error refuses', async () => {
-    const missing = fakeOdoo(odooAnswers({ homes: new Error("'hr.employee'") }), '16.0');
+  it('Odoo 16 without the HR app (from ir.model): private partners only, no employee lookup', async () => {
+    const missing = fakeOdoo(odooAnswers({ hrInstalled: 0, homes: new Error("Odoo JSON-RPC error: Object hr.employee doesn't exist") }), '16.0');
     const filter = new AccountingExclusions({ client: missing.client, settings: parsePayrollSettings({ accounts: '4120', journals: 'LOHN' }) });
     assert.deepEqual(await filter.pinsFor('res.partner'), [['id', 'not in', [50]]]);
-    const denied = fakeOdoo(odooAnswers({ homes: new Error("You are not allowed to access 'Employee' (hr.employee) records.") }), '16.0');
-    const refusing = new AccountingExclusions({ client: denied.client, settings: parsePayrollSettings({ accounts: '4120', journals: 'LOHN' }) });
-    await assert.rejects(refusing.pinsFor('res.partner'));
+    assert.equal(missing.sent.some((s) => s.model === 'hr.employee'), false);
+    assert.deepEqual(missing.sent.find((s) => s.model === 'ir.model')?.positionalArgs, [[['model', '=', 'hr.employee']]]);
+  });
+
+  it('Odoo 16: any failing lookup refuses and is logged without data', async () => {
+    for (const answers of [
+      odooAnswers({ homes: new Error("Odoo JSON-RPC error: You are not allowed to access 'Employee' (hr.employee) records.") }),
+      odooAnswers({ hrInstalled: new Error('Odoo JSON-RPC error: access denied') }),
+    ]) {
+      const logged: string[] = [];
+      const { client } = fakeOdoo(answers, '16.0');
+      const filter = new AccountingExclusions({ client, settings: parsePayrollSettings({ accounts: '4120', journals: 'LOHN' }), log: (m) => void logged.push(m) });
+      await assert.rejects(filter.pinsFor('res.partner'));
+      assert.equal(logged.length > 0, true);
+      assert.match(logged[0] ?? '', /^\[odoo\] accounting filter: lookup of .* failed \(Error: Odoo JSON-RPC error/);
+    }
   });
 
   it('resolves accounts and journals once per interval, payroll entries on every read', async () => {
@@ -183,11 +222,11 @@ describe('the accounting filter', () => {
     await filter.pinsFor('account.move');
     await filter.pinsFor('account.move');
     const count = (model: string): number => sent.filter((s) => s.model === model).length;
-    assert.equal(count('account.account'), 1);
+    assert.equal(count('account.account'), 2, 'codes and names, once');
     assert.equal(count('account.move'), 2);
     now = STRUCTURE_TTL_MS;
     await filter.pinsFor('account.move');
-    assert.equal(count('account.account'), 2);
+    assert.equal(count('account.account'), 4);
   });
 
   it('tries again after a failed lookup', async () => {
@@ -199,7 +238,7 @@ describe('the accounting filter', () => {
     const filter = new AccountingExclusions({ client, settings: parsePayrollSettings({ accounts: '4120', journals: 'LOHN' }) });
     await assert.rejects(filter.pinsFor('account.account'));
     fail = false;
-    assert.deepEqual(await filter.pinsFor('account.account'), [['id', 'not in', [1]]]);
+    assert.deepEqual(await filter.pinsFor('account.account'), [['id', 'not in', [1, 3, 4]]]);
   });
 });
 
@@ -247,6 +286,15 @@ describe('the accounting scope with the filter', () => {
     assert.deepEqual(c?.kwargs['args'], [pin, ['balance', '>', 0]]);
     assert.deepEqual(d?.positionalArgs, [[pin]]);
     assert.deepEqual(e?.positionalArgs[0], [pin], 'no sum over the excluded lines');
+  });
+
+  it('drops the conditions from read_group groups (__domain)', async () => {
+    const { client } = fakeOdoo((req) =>
+      req.method === 'fields_get' ? (SCHEMA[req.model] ?? {}) : [{ account_id: [6, 'Bank'], balance: 1, __count: 1, __domain: [['account_id', 'not in', [1]], ['account_id', '=', 6]] }],
+    );
+    const outcome = await read(client, 'account.move.line', 'read_group', [[], ['balance:sum'], ['account_id']]);
+    assert.equal(outcome.ok, true);
+    if (outcome.ok) assert.deepEqual(outcome.result, [{ account_id: [6, 'Bank'], balance: 1, __count: 1 }]);
   });
 
   it('narrows the ids of read to the records the conditions keep', async () => {
