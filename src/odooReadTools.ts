@@ -11,11 +11,14 @@
  *   - `odoo_version`  report the connected Odoo server version
  *
  * SAFETY: `odoo_query` / `odoo_describe` are config-gated (default OFF) because
- * exposing reads at orchestrator level widens the surface beyond the HR /
- * accounting sub-agent boundary. When enabled, every call still routes through
+ * exposing reads at orchestrator level widens the surface beyond the
+ * accounting sub-agent boundary. They read the accounting scope only
+ * (`GENERIC_READ_SCOPES`): HR models are refused, HR data is read through the
+ * HR toolkit alone. When enabled, every call still routes through
  * `executeOdoo`, so the model whitelist, the read-only method whitelist, the
- * response cache, and — critically — the HR red-line field stripping all
- * remain in force. `odoo_version` leaks no business data and is always on.
+ * response cache and the accounting scope's refusal of personnel paths
+ * (`employee_id.…` beyond the name, private and personnel fields) remain in
+ * force. `odoo_version` leaks no business data and is always on.
  */
 
 import { z } from 'zod';
@@ -25,7 +28,8 @@ import {
   ALLOWED_METHODS,
   ALLOWED_MODELS,
   executeOdoo,
-  MAIN_CONNECTION_SCOPES,
+  GENERIC_READ_SCOPES,
+  isHrModel,
   scopeForModel,
   type OdooScope,
 } from './odooCore.js';
@@ -47,9 +51,21 @@ export interface OdooReadToolDeps {
 // ---------------------------------------------------------------------------
 
 function allowedModelsLine(): string {
-  return MAIN_CONNECTION_SCOPES
+  return GENERIC_READ_SCOPES
     .map((s) => `${s}: ${[...ALLOWED_MODELS[s]].sort().join(', ')}`)
     .join(' | ');
+}
+
+/** The scope a generic read of `model` runs in, or the refusal to return. */
+function genericScopeFor(model: string): { scope: OdooScope } | { refusal: string } {
+  if (isHrModel(model)) {
+    return { refusal: `Error: hr_model_not_available — "${model}" holds HR data, which these tools do not read. Use the Odoo HR tools.` };
+  }
+  const scope = scopeForModel(model, GENERIC_READ_SCOPES);
+  if (!scope) {
+    return { refusal: `Error: model_not_allowed — "${model}" is not in any read whitelist. Allowed — ${allowedModelsLine()}.` };
+  }
+  return { scope };
 }
 
 /** Run an already-scoped read through the core guard and stringify the result. */
@@ -82,11 +98,19 @@ async function runRead(
           return {
             ok: false,
             message: `Error: hr_red_line_field — field \`${outcome.error.field}\` is server-side blocked (wages, tax IDs, bank/private contact data). Not retrievable.`,
-          };        case 'field_not_allowed':
+          };
+        case 'field_not_allowed':
           return {
             ok: false,
             message: `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here.`,
           };
+        case 'domain_not_allowed':
+          return { ok: false, message: `Error: domain_not_allowed — ${outcome.error.model}: ${outcome.error.reason}.` };
+        default: {
+          // A refusal is never an empty result: a new kind fails here first.
+          const unknown: never = outcome.error;
+          return { ok: false, message: `Error: request_not_allowed — ${String((unknown as { kind?: unknown }).kind)}.` };
+        }
       }
     }
     return { ok: true, result: (outcome as { result: unknown }).result };
@@ -123,9 +147,9 @@ const QueryInputSchema = z.object({
 export const odooQueryToolSpec = {
   name: 'odoo_query',
   description: [
-    'Read records from Odoo (read-only search_read). Use for questions about ERP data across the whitelisted HR + accounting models.',
-    'Pass the Odoo model (e.g. "account.move", "hr.employee"), an optional Odoo domain filter, the fields to return, and a limit.',
-    'NEVER creates, updates or deletes. HR red-line fields (wages, tax IDs, bank/private contact data) are blocked server-side.',
+    'Read records from Odoo (read-only search_read). Use for questions about ERP data across the whitelisted accounting models. HR data is not readable here.',
+    'Pass the Odoo model (e.g. "account.move", "res.partner"), an optional Odoo domain filter, the fields to return, and a limit.',
+    'NEVER creates, updates or deletes.',
     `Allowed models — ${allowedModelsLine()}.`,
   ].join(' '),
   input_schema: {
@@ -133,7 +157,7 @@ export const odooQueryToolSpec = {
     properties: {
       model: {
         type: 'string',
-        description: 'Odoo model technical name, e.g. "account.move", "res.partner", "hr.employee", "hr.leave".',
+        description: 'Odoo model technical name, e.g. "account.move", "res.partner", "account.payment".',
       },
       domain: {
         type: 'array',
@@ -157,7 +181,7 @@ export const odooQueryToolSpec = {
 };
 
 export const ODOO_QUERY_PROMPT_DOC =
-  '\n- `odoo_query`: read-only Odoo ERP reads (search_read) across whitelisted HR + accounting models — pass `model`, optional Odoo `domain` filter, `fields`, `limit` (max 100). NEVER writes. HR red-line fields (wages, bank/private data) are blocked server-side. Use `odoo_describe` first if unsure which fields a model exposes.\n';
+  '\n- `odoo_query`: read-only Odoo ERP reads (search_read) across whitelisted accounting models — pass `model`, optional Odoo `domain` filter, `fields`, `limit` (max 100). NEVER writes. No HR data: HR questions go to the Odoo HR tools. Use `odoo_describe` first if unsure which fields a model exposes.\n';
 
 export function createOdooQueryHandler(deps: OdooReadToolDeps) {
   return async (input: unknown): Promise<string> => {
@@ -166,10 +190,9 @@ export function createOdooQueryHandler(deps: OdooReadToolDeps) {
       return `Error: invalid odoo_query input — ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`;
     }
     const { model, domain, fields, limit, offset, order } = parsed.data;
-    const scope = scopeForModel(model, MAIN_CONNECTION_SCOPES);
-    if (!scope) {
-      return `Error: model_not_allowed — "${model}" is not in any read whitelist. Allowed — ${allowedModelsLine()}.`;
-    }
+    const routed = genericScopeFor(model);
+    if ('refusal' in routed) return routed.refusal;
+    const { scope } = routed;
     const kwargs: Record<string, unknown> = {
       limit: Math.min(limit ?? DEFAULT_LIMIT, MAX_LIMIT),
     };
@@ -201,7 +224,7 @@ const DescribeInputSchema = z.object({
 export const odooDescribeToolSpec = {
   name: 'odoo_describe',
   description: [
-    'Discover the Odoo schema. With no arguments, lists the whitelisted models grouped by scope (hr / accounting).',
+    'Discover the Odoo schema. With no arguments, lists the whitelisted accounting models. HR models are not described here.',
     'With "model" set, lists that model\'s fields (name + type + label, plus the target model as "relation" for many2one/one2many/many2many) via fields_get so you can build a precise odoo_query.',
     'Read-only. Call this before odoo_query when unsure which fields a model exposes.',
   ].join(' '),
@@ -218,7 +241,7 @@ export const odooDescribeToolSpec = {
 };
 
 export const ODOO_DESCRIBE_PROMPT_DOC =
-  '\n- `odoo_describe`: discover the Odoo schema. No args → list the whitelisted models per scope (hr / accounting). `model` set → list that model\'s fields (name + type + label, `relation` = target model of a relational field) via fields_get. Call this before `odoo_query` whenever you are unsure of the exact field names.\n';
+  '\n- `odoo_describe`: discover the Odoo schema. No args → list the whitelisted accounting models. `model` set → list that model\'s fields (name + type + label, `relation` = target model of a relational field) via fields_get. Call this before `odoo_query` whenever you are unsure of the exact field names.\n';
 
 export function createOdooDescribeHandler(deps: OdooReadToolDeps) {
   return async (input: unknown): Promise<string> => {
@@ -231,7 +254,7 @@ export function createOdooDescribeHandler(deps: OdooReadToolDeps) {
     // No model → list the whitelist, no network call.
     if (!model) {
       return boundJson({
-        scopes: MAIN_CONNECTION_SCOPES.map((scope) => ({
+        scopes: GENERIC_READ_SCOPES.map((scope) => ({
           scope,
           models: [...ALLOWED_MODELS[scope]].sort(),
         })),
@@ -239,10 +262,9 @@ export function createOdooDescribeHandler(deps: OdooReadToolDeps) {
       });
     }
 
-    const scope = scopeForModel(model, MAIN_CONNECTION_SCOPES);
-    if (!scope) {
-      return `Error: model_not_allowed — "${model}" is not in any read whitelist. Allowed — ${allowedModelsLine()}.`;
-    }
+    const routed = genericScopeFor(model);
+    if ('refusal' in routed) return routed.refusal;
+    const { scope } = routed;
     const res = await runRead(
       scope,
       model,

@@ -270,6 +270,11 @@ export function createOdooExecuteTool(
               }`;
             case 'domain_not_allowed':
               return `Error: domain_not_allowed — ${outcome.error.model}: ${outcome.error.reason}.`;
+            default: {
+              // A refusal is never a result: a new kind fails here first.
+              const unknown: never = outcome.error;
+              return `Error: request_not_allowed — ${String((unknown as { kind?: unknown }).kind)}.`;
+            }
           }
         }
         return boundedResultJson(outcome.result, MAX_OUTPUT_CHARS);

@@ -48,8 +48,8 @@ export const ALLOWED_METHODS = new Set<string>([
  * so the first scope in {@link SCOPE_ORDER} that lists the model wins: a model
  * that was in `accounting` or `hr` before 0.9.0 keeps that scope. Used by the
  * generic `odoo_query` / `odoo_describe` native tools to auto-route a read
- * through the right scope guard (and thus the right HR red-line stripping)
- * without the model having to pass a scope explicitly.
+ * through the right scope guard without the model having to pass a scope
+ * explicitly (they read `GENERIC_READ_SCOPES` only).
  */
 export function scopeForModel(
   model: string,
@@ -59,11 +59,27 @@ export function scopeForModel(
 }
 
 /**
- * The scopes the MAIN connection reads (ADR 0421 §6): the generic
- * `odoo_query` / `odoo_describe` tools route only into these. The `crm`
- * scope is read over the second connection, through `odoo.agentToolkit.crm`.
+ * The scopes the MAIN connection reads (ADR 0421 §6). The `crm` scope is read
+ * over the second connection, through `odoo.agentToolkit.crm`. The generic
+ * tools read a subset of these, `GENERIC_READ_SCOPES`.
  */
 export const MAIN_CONNECTION_SCOPES: readonly OdooScope[] = ['accounting', 'hr'];
+
+/**
+ * The scopes the generic `odoo_query` / `odoo_describe` tools read. HR is not
+ * among them: HR records are read only through the HR toolkit, which the HR
+ * plugin registers behind its access scope (ADR 0424), so the generic tools
+ * must not offer a second way to the same data.
+ */
+export const GENERIC_READ_SCOPES: readonly OdooScope[] = ['accounting'];
+
+/**
+ * Whether `model` holds HR data: every `hr.*` model (also those outside the
+ * HR whitelist, such as payslips) and every model of the HR whitelist.
+ */
+export function isHrModel(model: string): boolean {
+  return model.startsWith('hr.') || ALLOWED_MODELS.hr.has(model);
+}
 
 /** Every scope whose whitelist lists `model`, in {@link SCOPE_ORDER}. */
 export function scopesForModel(model: string): readonly OdooScope[] {
@@ -255,6 +271,10 @@ export async function executeOdoo(
     const refusal = checkCrmUserTraversal(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
+  if (args.scope === 'accounting' && args.method !== 'fields_get') {
+    const refusal = await refusedAccountingPath(args, deps);
+    if (refusal !== undefined) return { ok: false, error: refusal };
+  }
   // Internal log notes only: the plugin adds the note pin and filters rows.
   let noteFilter: ((result: unknown) => unknown) | undefined;
   if (args.model === 'mail.message' && args.method !== 'fields_get') {
@@ -366,7 +386,8 @@ function findRedLineFieldViolation(
   return undefined;
 }
 
-function stripRedLineFields(model: string, value: unknown): unknown {
+/** Drops the red-line fields of `model` from a result or a schema. */
+export function stripRedLineFields(model: string, value: unknown): unknown {
   if (Array.isArray(value)) return value.map((v) => stripRedLineFields(model, v));
   if (typeof value === 'object' && value !== null) {
     const out: Record<string, unknown> = {};
@@ -546,6 +567,189 @@ function checkCrmUserTraversal(args: OdooExecuteArgs): OdooCoreError | undefined
       if (rest.length !== 1 || !RES_USERS_ALLOWED_FIELDS.has(rest[0] ?? '')) {
         return { kind: 'field_not_allowed', model: args.model, field };
       }
+    }
+  }
+  return undefined;
+}
+
+/** Fields of a person's private or personnel data, wherever they sit. */
+function isPersonnelField(segment: string): boolean {
+  return HR_RED_LINE_FIELDS.has(segment) || segment.startsWith('private_') || segment.startsWith('emergency_')
+    || PERSONNEL_FIELDS.has(segment);
+}
+
+/** HR fields the hr module adds outside the HR models (`res.users`, partners). */
+const PERSONNEL_FIELDS = new Set<string>(['km_home_work', 'birthday', 'place_of_birth', 'country_of_birth', 'marital', 'spouse_complete_name', 'children', 'visa_no', 'work_permit_name']);
+
+/** What a path into a model outside the accounting scope may still name: who it is. */
+const OUTSIDE_SCOPE_KEEP = new Set<string>(['id', 'name', 'display_name']);
+
+/**
+ * The domain operators the accounting scope accepts. An allow-list: a
+ * sub-domain (`any`, `not any`, and the unchecked `any!` / `not any!` of newer
+ * Odoo versions) and any operator a later Odoo adds are refused.
+ */
+const ACCOUNTING_DOMAIN_OPERATORS: ReadonlySet<string> = new Set([
+  '=', '!=', '<', '<=', '>', '>=', '=?',
+  'like', 'not like', 'ilike', 'not ilike', '=like', 'not =like', '=ilike', 'not =ilike',
+  'in', 'not in', 'child_of', 'parent_of',
+]);
+
+/** The logical operators of Odoo's prefix notation. */
+const DOMAIN_LOGIC: ReadonlySet<string> = new Set(['&', '|', '!']);
+
+const IDENT = '[A-Za-z_][A-Za-z0-9_]*';
+const PATH = `${IDENT}(?:\\.${IDENT})*`;
+/** A field path: `partner_id.name`. */
+const FIELD_PATH_RE = new RegExp(`^${PATH}$`);
+/** A `read_group` field: `amount`, `amount:sum` or `alias:agg(field)`. */
+const AGGREGATE_RE = new RegExp(`^(?:(${PATH})|(${PATH}):${IDENT}|${IDENT}:${IDENT}\\((${PATH})\\))$`);
+/** A `read_group` grouping: `partner_id` or `date:month`. */
+const GROUPBY_RE = new RegExp(`^(${PATH})(?::${IDENT})?$`);
+/** One part of an `order`: `date desc`, `name asc nulls last`. */
+const ORDER_PART_RE = new RegExp(`^\\s*(${PATH})(?:\\s+(?:asc|desc))?(?:\\s+nulls\\s+(?:first|last))?\\s*$`, 'i');
+
+type AccountingShape = { readonly paths: string[] } | { readonly refusal: OdooCoreError };
+
+/** Why a domain is not one the accounting scope reads, or `undefined`. */
+function refusedDomain(domain: unknown): string | undefined {
+  if (!Array.isArray(domain)) return 'the domain must be a list of conditions';
+  for (const term of domain) {
+    if (typeof term === 'string' && DOMAIN_LOGIC.has(term)) continue;
+    if (!Array.isArray(term) || term.length !== 3 || typeof term[0] !== 'string' || typeof term[1] !== 'string') {
+      return "every condition must be [field, operator, value] or one of '&', '|', '!'";
+    }
+    if (!ACCOUNTING_DOMAIN_OPERATORS.has(term[1])) return `operator '${term[1]}' is not allowed here`;
+    const value: unknown = term[2];
+    if (Array.isArray(value) ? value.some((v) => typeof v === 'object' && v !== null) : typeof value === 'object' && value !== null) {
+      return 'a condition value must be a scalar or a list of scalars';
+    }
+  }
+  return undefined;
+}
+
+/** The domains of a request: keyword `domain`, Odoo <= 16 `args`, positional. */
+function domainsOf(args: OdooExecuteArgs): unknown[] {
+  const out: unknown[] = [];
+  for (const key of ['domain', 'args']) if (key in args.kwargs) out.push(args.kwargs[key]);
+  if (args.method !== 'read' && args.positionalArgs.length > 0) out.push(args.positionalArgs[0]);
+  return out;
+}
+
+/** The positional slot of `fields`, `groupby` and `order` per method. */
+const POSITIONAL = {
+  search: { order: 3 },
+  search_count: {},
+  search_read: { fields: 1, order: 4 },
+  read: { fields: 1 },
+  read_group: { fields: 1, groupby: 2, order: 5 },
+} as const satisfies Record<string, { fields?: number; groupby?: number; order?: number }>;
+
+/**
+ * The shape the accounting scope accepts, and every field path the request
+ * names: domains (allow-listed operators, scalar values), `fields` (a field
+ * path; in `read_group` also `field:agg` or `alias:agg(field)`), `groupby`
+ * (`field` or `field:granularity`), `order` / `orderby` (`field [asc|desc]
+ * [nulls first|last]`). Anything else is refused.
+ */
+function accountingShape(args: OdooExecuteArgs): AccountingShape {
+  const refuse = (reason: string): AccountingShape => ({ refusal: { kind: 'domain_not_allowed', model: args.model, reason } });
+  const paths: string[] = [];
+  for (const domain of domainsOf(args)) {
+    const reason = refusedDomain(domain);
+    if (reason !== undefined) return refuse(reason);
+    for (const term of domain as unknown[]) if (Array.isArray(term)) paths.push(term[0] as string);
+  }
+  const slots: { fields?: number; groupby?: number; order?: number } = POSITIONAL[args.method as keyof typeof POSITIONAL] ?? {};
+  const at = (slot: number | undefined): unknown[] => (slot !== undefined && args.positionalArgs.length > slot ? [args.positionalArgs[slot]] : []);
+  const kw = (key: string): unknown[] => (key in args.kwargs ? [args.kwargs[key]] : []);
+  const fieldRe = args.method === 'read_group' ? AGGREGATE_RE : FIELD_PATH_RE;
+  for (const list of [...kw('fields'), ...at(slots.fields)]) {
+    if (list === null || list === false) continue;
+    if (!Array.isArray(list)) return refuse('`fields` must be a list of field names');
+    for (const item of list) {
+      const match = typeof item === 'string' ? fieldRe.exec(item) : null;
+      if (!match) return refuse(`field '${String(item)}' is not a field name${args.method === 'read_group' ? ', field:agg or alias:agg(field)' : ''}`);
+      paths.push(match[1] ?? match[2] ?? match[3] ?? item);
+    }
+  }
+  for (const spec of [...kw('groupby'), ...at(slots.groupby)]) {
+    const items = typeof spec === 'string' ? [spec] : spec;
+    if (!Array.isArray(items)) return refuse('`groupby` must be a field name or a list of them');
+    for (const item of items) {
+      const match = typeof item === 'string' ? GROUPBY_RE.exec(item) : null;
+      if (!match) return refuse(`grouping '${String(item)}' is not field or field:granularity`);
+      paths.push(match[1] ?? item);
+    }
+  }
+  for (const order of [...kw('order'), ...kw('orderby'), ...at(slots.order)]) {
+    if (order === null || order === false || order === '') continue;
+    if (typeof order !== 'string') return refuse('`order` must be a string');
+    for (const part of order.split(',')) {
+      const match = ORDER_PART_RE.exec(part);
+      if (!match) return refuse(`order '${part.trim()}' is not 'field [asc|desc]'`);
+      paths.push(match[1] ?? part);
+    }
+  }
+  return { paths };
+}
+
+/**
+ * ADR 0424 — the accounting scope reads no personnel data behind a relation.
+ * Each dotted path is followed through the models its relations point to
+ * (`fields_get`, response-cached): a path may run through accounting models
+ * freely; once it reaches a model outside the accounting scope it may only
+ * name who that is (`id`, `name`, `display_name`). A request outside the
+ * accepted shape ({@link accountingShape}: allow-listed operators only, so no
+ * sub-domain), a relation that cannot be resolved, and a field named like
+ * private or personnel data are refused. Returns the first refusal.
+ */
+async function refusedAccountingPath(
+  args: OdooExecuteArgs,
+  deps: { client: OdooClient; responseCache?: OdooResponseCache },
+): Promise<OdooCoreError | undefined> {
+  const shape = accountingShape(args);
+  if ('refusal' in shape) return shape.refusal;
+  const refuse = (field: string): OdooCoreError => ({ kind: 'field_not_allowed', model: args.model, field });
+  const { paths } = shape;
+  const relations = new Map<string, Promise<Record<string, unknown> | undefined>>();
+  const fieldsOf = (model: string): Promise<Record<string, unknown> | undefined> => {
+    let known = relations.get(model);
+    if (!known) {
+      known = executeCached(
+        {
+          scope: 'accounting',
+          model,
+          method: 'fields_get',
+          positionalArgs: [],
+          kwargs: { attributes: [...SCHEMA_FIELDS_GET_ATTRIBUTES] },
+        },
+        deps,
+      ).then(
+        (fields) => (typeof fields === 'object' && fields !== null ? (fields as Record<string, unknown>) : undefined),
+        () => undefined,
+      );
+      relations.set(model, known);
+    }
+    return known;
+  };
+  for (const raw of paths) {
+    const segments = raw.split('.');
+    if (segments.some((segment) => isPersonnelField(segment))) return refuse(raw);
+    let model = args.model;
+    for (let i = 0; i < segments.length - 1; i += 1) {
+      const field = (await fieldsOf(model))?.[segments[i] ?? ''];
+      const relation =
+        typeof field === 'object' && field !== null && typeof (field as Record<string, unknown>)['relation'] === 'string'
+          ? ((field as Record<string, unknown>)['relation'] as string)
+          : undefined;
+      if (relation === undefined) return refuse(raw);
+      if (!ALLOWED_MODELS.accounting.has(relation)) {
+        const rest = segments.slice(i + 1);
+        if (rest.length === 1 && OUTSIDE_SCOPE_KEEP.has(rest[0] ?? '')) break;
+        return refuse(raw);
+      }
+      model = relation;
     }
   }
   return undefined;
