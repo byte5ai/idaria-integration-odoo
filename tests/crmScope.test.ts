@@ -28,11 +28,31 @@ interface Call {
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
 
+/** What `fields_get` answers for the CRM models when a test's stub gives no schema. */
+const CRM_SCHEMA: Record<string, Record<string, { type: string; relation?: string }>> = {
+  'crm.lead': {
+    name: { type: 'char' },
+    user_id: { type: 'many2one', relation: 'res.users' },
+    create_uid: { type: 'many2one', relation: 'res.users' },
+    partner_id: { type: 'many2one', relation: 'res.partner' },
+    stage_id: { type: 'many2one', relation: 'crm.stage' },
+    team_id: { type: 'many2one', relation: 'crm.team' },
+    message_ids: { type: 'one2many', relation: 'mail.message' },
+  },
+  'crm.team': { name: { type: 'char' }, member_ids: { type: 'many2many', relation: 'res.users' }, user_id: { type: 'many2one', relation: 'res.users' } },
+  'res.partner': { name: { type: 'char' }, email: { type: 'char' }, bank_ids: { type: 'one2many', relation: 'res.partner.bank' }, country_id: { type: 'many2one', relation: 'res.country' } },
+  'crm.stage': { name: { type: 'char' }, is_won: { type: 'boolean' } },
+};
+
 function stubClient(impl: (call: Call) => unknown, calls: Call[] = []): OdooClient {
   return {
     execute: async (req: Call) => {
       calls.push(req);
-      return impl(req);
+      const answer = impl(req);
+      if (req.method === 'fields_get' && (typeof answer !== 'object' || answer === null || Array.isArray(answer))) {
+        return CRM_SCHEMA[req.model] ?? {};
+      }
+      return answer;
     },
     getDb: async () => 'db',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -216,6 +236,31 @@ describe('CRM scope — the same request shape as the accounting scope', () => {
       const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
       assert.equal(outcome.ok, false, JSON.stringify(req));
       if (!outcome.ok) assert.equal(outcome.error.kind, 'field_not_allowed', JSON.stringify(req));
+    }
+  });
+
+  it('follows a path by its target model: users and other models only to who they are, messages and bank accounts not at all', async () => {
+    const refused = [
+      crm('crm.lead', 'search_count', [[['team_id.member_ids.login', '=', 'x']]]),
+      crm('crm.lead', 'search_count', [[['team_id.user_id.login', '=', 'x']]]),
+      crm('crm.lead', 'search_count', [[['message_ids.body', 'ilike', 'x']]]),
+      crm('crm.lead', 'search_count', [[['message_ids.id', '=', 1]]]),
+      crm('crm.lead', 'search_count', [[['partner_id.bank_ids.acc_number', '=like', 'DE%']]]),
+      crm('crm.lead', 'search_count', [[['partner_id.country_id.code', '=', 'DE']]]),
+    ];
+    for (const req of refused) {
+      const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      assert.equal(outcome.ok, false, JSON.stringify(req));
+      if (!outcome.ok) assert.equal(outcome.error.kind, 'field_not_allowed', JSON.stringify(req));
+    }
+    const passed = [
+      crm('crm.lead', 'search_count', [[['team_id.member_ids.name', 'ilike', 'Erika']]]),
+      crm('crm.lead', 'search_count', [[['partner_id.email', '=ilike', '%@example.com']]]),
+      crm('crm.lead', 'search_count', [[['partner_id.country_id.name', '=', 'Deutschland'], ['stage_id.is_won', '=', false]]]),
+    ];
+    for (const req of passed) {
+      const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      assert.equal(outcome.ok, true, JSON.stringify(req));
     }
   });
 

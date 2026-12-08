@@ -4,6 +4,13 @@
 
 Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 0405). Contains the CRM scope (ADR 0421), #16 and the changes below.
 
+### Field paths follow their target model in every scope
+
+- Every scope follows a dotted path by the model each relation points to. In the HR scope a path runs through HR models and names only who a record is anywhere else; in the CRM scope it runs through CRM models, names users and other models only by who they are; in the accounting scope it runs into the records the accounting filter narrows only along relations that filter holds. Messages, attachments, bank accounts and payslips are not reachable through a path in any scope.
+- HR red lines also cover fields named like pay (`*wage*`, `salary_*`, `*_yearly_cost*`, `hourly_cost`), localized personnel fields (`l10n_*`) and, on Odoo 16, the employee's private `phone`. `hr.contract` is read by its frame only (an allow-list: dates, state, type, employee, department, job, company, calendar).
+- Each read method takes a fixed set of keyword arguments in every scope; `context` carries only `lang`, `tz` and `active_test`.
+- Analytic lines of a journal item in a payroll entry are left out of the accounting scope whatever their account.
+
 ### HR red lines on every path of a request
 
 - In the HR scope the red-line fields (pay, identity and bank data, private and emergency contact data, attendance credentials) are refused wherever a request names them: domain, `fields`, `groupby`, aggregates (`alias:agg(field)`, `field:agg`) and `order`, also behind a relation (`contract_id.wage`) and behind the private address partner (Odoo 16 and older) beyond who it is. Fields named `private_*` or `emergency_*` count as red lines and are dropped from results as well.

@@ -215,6 +215,20 @@ describe('the accounting filter', () => {
     }
   });
 
+  it('narrows analytic lines by the journal item\'s entry too (Odoo 15 names the field move_id)', async () => {
+    const settings = parsePayrollSettings({ accounts: '4120', journals: 'LOHN' });
+    const v17 = new AccountingExclusions({ client: fakeOdoo(odooAnswers()).client, settings });
+    assert.deepEqual(await v17.pinsFor('account.analytic.line'), [
+      ['general_account_id', 'not in', [1, 3, 4]],
+      '|',
+      ['move_line_id', '=', false],
+      ['move_line_id.move_id', 'not in', [100, 101]],
+    ]);
+    const v15 = new AccountingExclusions({ client: fakeOdoo(odooAnswers({ privates: [], homeOnly: [] }), '15.0').client, settings });
+    const pins = await v15.pinsFor('account.analytic.line');
+    assert.deepEqual(pins?.slice(-3), ['|', ['move_id', '=', false], ['move_id.move_id', 'not in', [100, 101]]]);
+  });
+
   it('resolves accounts and journals once per interval, payroll entries on every read', async () => {
     let now = 0;
     const { client, sent } = fakeOdoo(odooAnswers());
@@ -248,10 +262,23 @@ const PINS: AccountingFilter = {
 };
 
 const SCHEMA: Record<string, Record<string, { type: string; relation?: string }>> = {
-  'res.partner': { name: { type: 'char' }, invoice_ids: { type: 'one2many', relation: 'account.move' } },
-  'account.move': { name: { type: 'char' }, line_ids: { type: 'one2many', relation: 'account.move.line' }, partner_id: { type: 'many2one', relation: 'res.partner' } },
-  'account.move.line': { account_id: { type: 'many2one', relation: 'account.account' }, balance: { type: 'monetary' } },
+  'res.partner': { name: { type: 'char' }, email: { type: 'char' }, invoice_ids: { type: 'one2many', relation: 'account.move' } },
+  'account.move': {
+    name: { type: 'char' },
+    line_ids: { type: 'one2many', relation: 'account.move.line' },
+    partner_id: { type: 'many2one', relation: 'res.partner' },
+    journal_id: { type: 'many2one', relation: 'account.journal' },
+  },
+  'account.move.line': {
+    account_id: { type: 'many2one', relation: 'account.account' },
+    move_id: { type: 'many2one', relation: 'account.move' },
+    partner_id: { type: 'many2one', relation: 'res.partner' },
+    balance: { type: 'monetary' },
+  },
   'account.account': { code: { type: 'char' } },
+  'account.journal': { code: { type: 'char' } },
+  'account.analytic.account': { name: { type: 'char' }, partner_id: { type: 'many2one', relation: 'res.partner' }, line_ids: { type: 'one2many', relation: 'account.analytic.line' } },
+  'account.analytic.line': { move_line_id: { type: 'many2one', relation: 'account.move.line' }, general_account_id: { type: 'many2one', relation: 'account.account' } },
 };
 
 function scopeOdoo(): { client: OdooClient; sent: Sent[] } {
@@ -326,6 +353,33 @@ describe('the accounting scope with the filter', () => {
     if (!refused.ok) assert.equal(refused.error.kind, 'field_not_allowed');
     const allowed = await read(client, 'account.move', 'search_count', [[['line_ids.account_id.code', '=like', '84%']]]);
     assert.equal(allowed.ok, true);
+  });
+
+  it('names only who a record is behind a many2one the filter does not hold', async () => {
+    const { client } = scopeOdoo();
+    const refused: Array<[string, string]> = [
+      ['account.analytic.account', 'partner_id.email'],
+      ['account.analytic.line', 'move_line_id.move_id.name'],
+      ['account.move.line', 'move_id.partner_id.email'],
+      ['account.move', 'line_ids.partner_id.email'],
+      ['account.analytic.account', 'line_ids.name'],
+    ];
+    for (const [model, path] of refused) {
+      const outcome = await read(client, model, 'search_count', [[[path, '=', 'x']]]);
+      assert.equal(outcome.ok, false, `${model} ${path}`);
+    }
+    const passed: Array<[string, string]> = [
+      ['account.analytic.account', 'partner_id.name'],
+      ['account.analytic.line', 'move_line_id.name'],
+      ['account.move.line', 'partner_id.email'],
+      ['account.move.line', 'move_id.journal_id.code'],
+      ['account.move', 'line_ids.account_id.code'],
+      ['account.move', 'line_ids.partner_id.name'],
+    ];
+    for (const [model, path] of passed) {
+      const outcome = await read(client, model, 'search_count', [[[path, '=', 'x']]]);
+      assert.equal(outcome.ok, true, `${model} ${path}`);
+    }
   });
 
   it('leaves the HR and CRM scopes alone', async () => {

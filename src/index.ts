@@ -80,7 +80,7 @@ export {
   parsePayrollSettings,
   payrollSetupNotice,
 } from './accountingExclusions.js';
-export type { AccountingFilter, DomainTerm, PayrollSettings } from './accountingExclusions.js';
+export type { AccountingFilter, DomainTerm, PayrollSettings, PinTerm } from './accountingExclusions.js';
 
 export { boundedResultJson, createOdooExecuteTool } from './odooToolkit.js';
 

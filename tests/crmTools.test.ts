@@ -205,8 +205,8 @@ describe('odoo.agentToolkit.crm — which tools', () => {
 const LEAD_FIELD_TYPES = {
   id: { type: 'integer' },
   name: { type: 'char' },
-  partner_id: { type: 'many2one' },
-  stage_id: { type: 'many2one' },
+  partner_id: { type: 'many2one', relation: 'res.partner' },
+  stage_id: { type: 'many2one', relation: 'crm.stage' },
   expected_revenue: { type: 'monetary' },
 };
 
