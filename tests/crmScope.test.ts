@@ -133,6 +133,11 @@ describe('CRM scope — res.users is name-only', () => {
     return { outcome, calls };
   };
 
+  it('reads display_name in fields', async () => {
+    const { outcome } = await run('search_read', [[['name', 'ilike', 'max']]], { fields: ['id', 'display_name'] });
+    assert.equal(outcome.ok, true);
+  });
+
   it('allows name reads and strips any other field from the answer', async () => {
     const { outcome } = await run('search_read', [[['name', 'ilike', 'max']]], { fields: ['id', 'name'] }, [
       { id: 2, name: 'Max', login: 'max@example.com', email: 'max@example.com' },
@@ -151,6 +156,10 @@ describe('CRM scope — res.users is name-only', () => {
     ['login in order', 'search', [[]], { order: 'login asc' }],
     ['login as positional order of search', 'search', [[], 0, 10, 'login asc'], {}],
     ['login as positional order of search_read', 'search_read', [[], ['name'], 0, 10, 'login'], {}],
+    // display_name searches the login as well: readable in fields only.
+    ['display_name in the domain', 'search', [[['display_name', 'ilike', 'adm']]], {}],
+    ['display_name in the Odoo 16 args', 'search', [], { args: [['display_name', '=like', 'adm%']] }],
+    ['display_name in order', 'search_read', [[]], { fields: ['name'], order: 'display_name' }],
   ];
   for (const [label, method, args, kwargs] of refused) {
     it(`refuses ${label} without calling Odoo`, async () => {
@@ -184,19 +193,22 @@ describe('CRM scope — no way past a user name through a relation', () => {
   }
 
   it('allows user_id.name and plain user_id by id, not a text on user_id (it would search logins)', async () => {
-    for (const [field, value] of [['user_id.name', 'x'], ['user_id.display_name', 'x'], ['user_id', 7], ['user_id', false], ['user_id', [7, 8]]] as const) {
+    for (const [field, value] of [['user_id.name', 'x'], ['user_id.id', 7], ['user_id', 7], ['user_id', false], ['user_id', [7, 8]]] as const) {
       const outcome = await executeOdoo(
         { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', value]]], kwargs: {} },
         { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
       assert.equal(outcome.ok, true, `${field} ${JSON.stringify(value)}`);
     }
-    const text = await executeOdoo(
-      { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[['user_id', '=like', 'adm%']]], kwargs: {} },
-      { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
-    );
-    assert.equal(text.ok, false);
-    if (!text.ok) assert.equal(text.error.kind, 'domain_not_allowed');
+    // A text on user_id, or on its display_name, searches more than the name (the login).
+    for (const leaf of [['user_id', '=like', 'adm%'], ['user_id.display_name', 'ilike', 'adm']]) {
+      const text = await executeOdoo(
+        { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[leaf]], kwargs: {} },
+        { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
+      );
+      assert.equal(text.ok, false, JSON.stringify(leaf));
+      if (!text.ok) assert.equal(text.error.kind, 'domain_not_allowed');
+    }
   });
 
   it('the CRM user rule is the CRM scope\'s; accounting follows a path by its target model (ADR 0424)', async () => {

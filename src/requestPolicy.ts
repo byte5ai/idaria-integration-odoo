@@ -92,6 +92,8 @@ export interface PathVerdict {
   readonly refused?: { readonly path: string; readonly by: 'field' | 'relation' };
   /** Paths that end on a relation, with what the scope allows there. */
   readonly endsOnRelation: ReadonlyMap<string, PathStep>;
+  /** Paths that name a record only by who it is (`user_id.name`). */
+  readonly namesWho: ReadonlySet<string>;
 }
 
 function relationOf(definition: unknown): { readonly relation?: string; readonly type?: string } {
@@ -118,7 +120,8 @@ export async function checkPaths(
   segment?: (owner: string, field: string) => boolean,
 ): Promise<PathVerdict> {
   const endsOnRelation = new Map<string, PathStep>();
-  const refuse = (path: string, by: 'field' | 'relation'): PathVerdict => ({ refused: { path, by }, endsOnRelation });
+  const namesWho = new Set<string>();
+  const refuse = (path: string, by: 'field' | 'relation'): PathVerdict => ({ refused: { path, by }, endsOnRelation, namesWho });
   for (const raw of paths) {
     const segments = raw.split('.');
     if (segments.length > MAX_PATH_SEGMENTS) return refuse(raw, 'relation');
@@ -131,6 +134,8 @@ export async function checkPaths(
       const fields = await fieldsOf(model);
       if (fields === undefined) return refuse(raw, 'relation');
       const { relation, type } = relationOf(fields[field]);
+      // A properties field holds values of models its definition names, unchecked here.
+      if (type === 'properties') return refuse(raw, 'relation');
       if (relation === undefined) {
         // A plain field ends the path; any other step needs a relation.
         if (last) break;
@@ -145,14 +150,17 @@ export async function checkPaths(
       }
       if (decision === 'who') {
         const rest = segments.slice(index + 1);
-        if (rest.length === 1 && WHO_IT_IS.has(rest[0] ?? '')) break;
+        if (rest.length === 1 && WHO_IT_IS.has(rest[0] ?? '')) {
+          namesWho.add(raw);
+          break;
+        }
         return refuse(raw, 'relation');
       }
       model = relation;
       trail.push(relation);
     }
   }
-  return { endsOnRelation };
+  return { endsOnRelation, namesWho };
 }
 
 /** Whether a condition value names records only by id (or none, or all). */
@@ -163,24 +171,24 @@ export function isRecordIdValue(value: unknown): boolean {
 }
 
 /**
- * A read result without the labels of relations into closed models: a
- * many2one there keeps its id only.
+ * A read result without what the scope cannot check: a many2one into a
+ * closed model keeps its id only, a properties field is left out.
  */
-export function withoutClosedLabels(result: unknown, fields: Record<string, unknown> | undefined): unknown {
-  if (!Array.isArray(result) || fields === undefined) return result;
-  const closed = new Set(
-    Object.entries(fields)
-      .filter(([, definition]) => {
-        const { relation } = relationOf(definition);
-        return relation !== undefined && isClosedInPaths(relation);
-      })
-      .map(([name]) => name),
-  );
-  if (closed.size === 0) return result;
+export function withoutClosedValues(result: unknown, fields: Record<string, unknown>): unknown {
+  if (!Array.isArray(result)) return result;
+  const closed = new Set<string>();
+  const properties = new Set<string>();
+  for (const [name, definition] of Object.entries(fields)) {
+    const { relation, type } = relationOf(definition);
+    if (type === 'properties') properties.add(name);
+    else if (relation !== undefined && isClosedInPaths(relation)) closed.add(name);
+  }
+  if (closed.size === 0 && properties.size === 0) return result;
   return result.map((row) => {
     if (typeof row !== 'object' || row === null || Array.isArray(row)) return row;
     const out: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+      if (properties.has(key)) continue;
       out[key] = closed.has(key) && Array.isArray(value) && value.length === 2 && typeof value[1] === 'string' ? value[0] : value;
     }
     return out;

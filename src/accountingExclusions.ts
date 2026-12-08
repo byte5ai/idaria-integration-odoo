@@ -238,8 +238,8 @@ interface Structure {
   readonly privatePartners: boolean;
   /** Whether the HR app is installed (`hr.employee` exists). */
   readonly employees: boolean;
-  /** The Odoo major version, `undefined` when unknown. */
-  readonly major: number | undefined;
+  /** The analytic line's field for its journal item, from the schema. */
+  readonly analyticItemField: string | undefined;
 }
 
 export interface AccountingExclusionsOptions {
@@ -271,7 +271,7 @@ export class AccountingExclusions implements AccountingFilter {
 
   async pinsFor(model: string): Promise<readonly PinTerm[] | undefined> {
     if (!EXCLUDING_MODELS.has(model)) return undefined;
-    const { accounts, journals, major } = await this.currentStructure();
+    const { accounts, journals, analyticItemField } = await this.currentStructure();
     const terms: PinTerm[] = [];
     const notIn = (field: string, ids: readonly number[]): void => {
       if (ids.length > 0) terms.push([field, 'not in', [...ids]]);
@@ -291,12 +291,17 @@ export class AccountingExclusions implements AccountingFilter {
         notIn('journal_id', journals);
         notIn('partner_id', await this.privatePartners());
         break;
-      case 'account.move.line':
+      case 'account.move.line': {
         notIn('move_id', await this.payrollMoves());
         notIn('account_id', accounts);
         notIn('journal_id', journals);
-        notIn('partner_id', await this.privatePartners());
+        const privates = await this.privatePartners();
+        notIn('partner_id', privates);
+        // The entry's partner too: an item of an entry with a private contact
+        // is left out even when the item names another partner or none.
+        notIn('move_id.partner_id', privates);
         break;
+      }
       case 'account.payment':
         notIn('move_id', await this.payrollMoves());
         notIn('journal_id', journals);
@@ -306,10 +311,12 @@ export class AccountingExclusions implements AccountingFilter {
         notIn('general_account_id', accounts);
         notIn('partner_id', await this.privatePartners());
         // An analytic line of a journal item in a payroll entry, whatever its
-        // account (Odoo 15 and older name the field `move_id`).
+        // account. The field is read from the schema (`move_id` on Odoo 15).
         const moves = await this.payrollMoves();
-        const itemField = major !== undefined && major <= 15 ? 'move_id' : 'move_line_id';
-        if (moves.length > 0) terms.push('|', [itemField, '=', false], [`${itemField}.move_id`, 'not in', [...moves]]);
+        if (moves.length > 0) {
+          if (analyticItemField === undefined) throw new Error('the journal item field of analytic lines is unknown');
+          terms.push('|', [analyticItemField, '=', false], [`${analyticItemField}.move_id`, 'not in', [...moves]]);
+        }
         break;
       }
     }
@@ -338,10 +345,11 @@ export class AccountingExclusions implements AccountingFilter {
   }
 
   private async loadStructure(): Promise<Structure> {
-    const [accounts, journals, major] = await Promise.all([
+    const [accounts, journals, major, analyticItemField] = await Promise.all([
       this.payrollAccounts(),
       this.payrollJournals(),
       this.client.version().then(odooMajorVersion),
+      this.analyticItemField(),
     ]);
     this.onUnmatched?.({ accounts: accounts.unmatched, journals: journals.unmatched });
     // An unknown version is treated as an old one: more is left out, not less.
@@ -351,8 +359,24 @@ export class AccountingExclusions implements AccountingFilter {
       journals: journals.ids,
       privatePartners,
       employees: privatePartners && (await this.modelExists('hr.employee')),
-      major,
+      analyticItemField,
     };
+  }
+
+  /** `move_line_id` (Odoo 16+) or `move_id` (15): the analytic line's many2one to its journal item. */
+  private async analyticItemField(): Promise<string | undefined> {
+    const fields = await this.client.execute({
+      model: 'account.analytic.line',
+      method: 'fields_get',
+      positionalArgs: [],
+      kwargs: { attributes: ['type', 'relation'] },
+    });
+    if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) throw new Error('unexpected Odoo answer');
+    for (const name of ['move_line_id', 'move_id']) {
+      const definition = (fields as Record<string, unknown>)[name] as { relation?: unknown } | undefined;
+      if (definition?.relation === 'account.move.line') return name;
+    }
+    return undefined;
   }
 
   /** Whether `model` is installed, from `ir.model`: no guessing from an error text. */

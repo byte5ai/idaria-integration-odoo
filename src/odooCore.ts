@@ -8,7 +8,7 @@ import {
   isRecordIdValue,
   isToMany,
   refusedKwargs,
-  withoutClosedLabels,
+  withoutClosedValues,
   type FieldsOf,
   type PathStep,
   type PathStepInput,
@@ -166,6 +166,12 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
  */
 export const RES_USERS_ALLOWED_FIELDS: ReadonlySet<string> = new Set(['id', 'name', 'display_name']);
 
+/**
+ * What a domain or `order` on `res.users` may name: `display_name` searches
+ * the login as well, so it is readable in `fields` only.
+ */
+const RES_USERS_QUERY_FIELDS: ReadonlySet<string> = new Set(['id', 'name']);
+
 
 /** The field allowlist of a model that has one (`res.users`, `mail.message`). */
 export function allowedFieldsOf(model: string): ReadonlySet<string> {
@@ -232,12 +238,6 @@ export const HR_RED_LINE_FIELDS = new Set<string>([
   'driving_license',
   'has_work_permit',
   'visa_no',
-]);
-
-export const HR_CONTRACT_BLOCKED_ALWAYS = new Set<string>([
-  'wage',
-  'hourly_wage',
-  'struct_id',
 ]);
 
 export type OdooCoreError =
@@ -354,6 +354,16 @@ export async function executeOdoo(
     noteFilter = notes.filter;
   }
 
+  // A read names its fields only in the result: the schema decides what it
+  // may hold, so it is read before the request, and without it nothing is read.
+  let resultFields: Record<string, unknown> | undefined;
+  if ((args.method === 'read' || args.method === 'search_read') && !OWN_FIELD_RULES.has(args.model)) {
+    resultFields = await fieldsOf(args.model);
+    if (resultFields === undefined) {
+      return { ok: false, error: { kind: 'domain_not_allowed', model: args.model, reason: 'its schema could not be read, so nothing was read' } };
+    }
+  }
+
   let result = await executeCached(args, deps);
   // A group's `__domain` repeats the filter's conditions, ids included.
   if (filteredGroups) result = withoutGroupDomains(result);
@@ -366,10 +376,9 @@ export async function executeOdoo(
   if (args.model === 'res.users' && args.method !== 'fields_get') {
     result = keepFields(result, RES_USERS_ALLOWED_FIELDS);
   }
-  // A many2one into a closed model (bank account, message …) keeps its id only.
-  if ((args.method === 'read' || args.method === 'search_read') && !OWN_FIELD_RULES.has(args.model)) {
-    result = withoutClosedLabels(result, await fieldsOf(args.model));
-  }
+  // A many2one into a closed model (bank account, message …) keeps its id
+  // only; a properties field is left out.
+  if (resultFields !== undefined) result = withoutClosedValues(result, resultFields);
   if (noteFilter !== undefined) {
     result = noteFilter(result);
   }
@@ -457,7 +466,6 @@ function findRedLineFieldViolation(
   for (const field of fields) {
     if (typeof field !== 'string') continue;
     if (HR_RED_LINE_FIELDS.has(field)) return field;
-    if (model === 'hr.contract' && HR_CONTRACT_BLOCKED_ALWAYS.has(field)) return field;
     for (const segment of field.split('.')) {
       if (HR_RED_LINE_FIELDS.has(segment)) return field;
     }
@@ -520,7 +528,6 @@ export function stripRedLineFields(model: string, value: unknown): unknown {
     const out: Record<string, unknown> = {};
     for (const [key, v] of Object.entries(value)) {
       if (isRedLineName(model, key)) continue;
-      if (model === 'hr.contract' && HR_CONTRACT_BLOCKED_ALWAYS.has(key)) continue;
       out[key] = stripRedLineFields(model, v);
     }
     return out;
@@ -552,11 +559,11 @@ function checkResUsersRequest(args: OdooExecuteArgs): OdooCoreError | undefined 
       }
     }
   }
-  const domains = [args.kwargs['domain'], args.method === 'read' ? undefined : args.positionalArgs[0]];
+  const domains = [args.kwargs['domain'], args.kwargs['args'], args.method === 'read' ? undefined : args.positionalArgs[0]];
   for (const field of domains.flatMap((domain) => domainFields(domain))) {
-    if (!RES_USERS_ALLOWED_FIELDS.has(firstSegment(field))) return refuse(field);
+    if (!RES_USERS_QUERY_FIELDS.has(firstSegment(field))) return refuse(field);
   }
-  const orderField = refusedOrderField(args, RES_USERS_ALLOWED_FIELDS);
+  const orderField = refusedOrderField(args, RES_USERS_QUERY_FIELDS);
   return orderField === undefined ? undefined : refuse(orderField);
 }
 
@@ -683,7 +690,9 @@ const CRM_USER_RELATIONS: ReadonlySet<string> = new Set([
  * (`user_id.login`, `create_uid.email` …), in a domain, `fields`, `groupby`,
  * an aggregate or `order`: that would read `res.users` fields the name-only
  * rule keeps closed. `user_id.name` / `user_id.display_name` / `user_id.id`
- * stay allowed. Returns the first refused path.
+ * stay allowed. Returns the first refused path. A pre-check by field name
+ * that answers before any schema read; the path rules by target model
+ * (`crmStep`) decide the rest.
  */
 function refusedCrmUserPath(paths: readonly string[]): string | undefined {
   for (const field of paths) {
@@ -950,6 +959,14 @@ async function refusedRequestPaths(
       : { kind: 'field_not_allowed', model: args.model, field: path };
   }
   for (const leaf of shape.leaves) {
+    // `display_name` searches more than the name on some models (e-mail, tax id, login).
+    if (verdict.namesWho.has(leaf.path) && leaf.path.endsWith('.display_name')) {
+      return {
+        kind: 'domain_not_allowed',
+        model: args.model,
+        reason: `filter on '${leaf.path.slice(0, -'.display_name'.length)}.name' instead of its display_name`,
+      };
+    }
     if (verdict.endsOnRelation.get(leaf.path) === 'who' && !isRecordIdValue(leaf.value)) {
       return {
         kind: 'domain_not_allowed',
