@@ -139,10 +139,13 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooScalarPii('mobile', 'PHONE'),
     odooScalarPii('partner_name', 'ORG'),
     odooScalarPii('vat', 'ORG'),
-    // mail.message (E2E finding B3): who wrote a note, and the note itself,
-    // which is free text about the customer.
+    // mail.message (E2E finding B3): who wrote a note. The note text
+    // (`body`) is deliberately NOT declared (Marcel, 2026-12-08, ADR 0429):
+    // a declared field is masked whatever the operator says, and the CRM
+    // agent has to read and summarise notes. It reaches the model only after
+    // the operator lists `odoo_crm_execute:mail.message/body` in the privacy
+    // guard's `non_personal_fields`; the identity detector still masks it.
     odooM2oPii('author_id'),
-    odooScalarPii('body', 'PERSON'),
     ...AUDIT_USER_PII,
   ],
 };

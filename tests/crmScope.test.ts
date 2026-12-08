@@ -308,10 +308,12 @@ describe('CRM scope — tools and schema', () => {
       '[].create_uid[1]:PERSON',
       '[].activity_user_id[1]:PERSON',
       '[].author_id[1]:PERSON',
-      '[].body:PERSON',
     ]) {
       assert.ok(paths.includes(expected), expected);
     }
+    // ADR 0429: the note text is not declared, so the operator's
+    // `non_personal_fields` entry can clear it; nothing else named `body`.
+    assert.equal((tool.piiFields ?? []).some((f) => f.path.includes('body')), false);
     assert.match(tool.spec.description, /crm scope/);
   });
 
