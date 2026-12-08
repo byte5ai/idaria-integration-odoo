@@ -41,6 +41,7 @@ const CRM_SCHEMA: Record<string, Record<string, { type: string; relation?: strin
     message_ids: { type: 'one2many', relation: 'mail.message' },
   },
   'crm.tag': { name: { type: 'char' } },
+  'res.country': { code: { type: 'char' }, name: { type: 'char' } },
   'crm.team': { name: { type: 'char' }, member_ids: { type: 'many2many', relation: 'res.users' }, user_id: { type: 'many2one', relation: 'res.users' } },
   'res.partner': { name: { type: 'char' }, email: { type: 'char' }, bank_ids: { type: 'one2many', relation: 'res.partner.bank' }, country_id: { type: 'many2one', relation: 'res.country' } },
   'crm.stage': { name: { type: 'char' }, is_won: { type: 'boolean' } },
@@ -62,7 +63,7 @@ function stubClient(impl: (call: Call) => unknown, calls: Call[] = []): OdooClie
 }
 
 describe('CRM scope — models and overlap', () => {
-  it('lists the CRM models of ADR 0421', () => {
+  it('lists the CRM models of ADR 0421 and the master data without personal data', () => {
     assert.deepEqual([...ALLOWED_MODELS.crm].sort(), [
       'crm.lead',
       'crm.lost.reason',
@@ -71,9 +72,14 @@ describe('CRM scope — models and overlap', () => {
       'crm.team',
       'mail.activity.type',
       'mail.message',
+      'res.country',
+      'res.country.state',
+      'res.currency',
       'res.partner',
       'res.users',
     ]);
+    assert.equal(scopeForModel('res.country'), 'accounting');
+    assert.deepEqual(scopesForModel('res.currency'), ['accounting', 'crm']);
   });
 
   it('keeps res.partner primarily in accounting and every pre-0.9.0 model where it was', () => {
@@ -248,7 +254,6 @@ describe('CRM scope — the same request shape as the accounting scope', () => {
       crm('crm.lead', 'search_count', [[['message_ids.body', 'ilike', 'x']]]),
       crm('crm.lead', 'search_count', [[['message_ids.id', '=', 1]]]),
       crm('crm.lead', 'search_count', [[['partner_id.bank_ids.acc_number', '=like', 'DE%']]]),
-      crm('crm.lead', 'search_count', [[['partner_id.country_id.code', '=', 'DE']]]),
     ];
     for (const req of refused) {
       const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
@@ -259,6 +264,10 @@ describe('CRM scope — the same request shape as the accounting scope', () => {
       crm('crm.lead', 'search_count', [[['team_id.member_ids.name', 'ilike', 'Erika']]]),
       crm('crm.lead', 'search_count', [[['partner_id.email', '=ilike', '%@example.com']]]),
       crm('crm.lead', 'search_count', [[['partner_id.country_id.name', '=', 'Deutschland'], ['stage_id.is_won', '=', false]]]),
+      // Countries, states and currencies are master data of the scope.
+      crm('crm.lead', 'search_count', [[['partner_id.country_id.code', '=', 'DE']]]),
+      crm('res.country', 'search_read', [[['code', 'in', ['DE', 'AT']]]], { fields: ['name', 'code'] }),
+      crm('res.currency', 'search_read', [[]], { fields: ['name', 'symbol'] }),
       // The CRM agent's recipes: open opportunities, created by idaria.
       crm('crm.lead', 'search_read', [[['type', '=', 'opportunity'], ['stage_id.is_won', '=', false], ['tag_ids.name', '=', 'idaria']]], { fields: ['name'], order: 'date_deadline asc', limit: 50 }),
     ];

@@ -104,6 +104,10 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
     // other model in this scope.
     'account.analytic.account',
     'account.analytic.line',
+    // Master data without personal data: what a path may name about a
+    // partner's country or state (`partner_id.country_id.code`).
+    'res.country',
+    'res.country.state',
   ]),
   hr: new Set([
     'hr.employee',
@@ -138,6 +142,10 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
     'mail.message',
     'res.partner',
     'res.users',
+    // Master data without personal data (also in the accounting scope).
+    'res.country',
+    'res.country.state',
+    'res.currency',
   ]),
 };
 

@@ -10,6 +10,7 @@ Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 04
 - HR red lines also cover fields named like pay (`*wage*`, `salary_*`, `*_yearly_cost*`, `hourly_cost`), localized personnel fields (`l10n_*`) and, on Odoo 16, the employee's private `phone`. `hr.contract` is read by its frame only (an allow-list: dates, state, type, employee, department, job, company, calendar).
 - Each read method takes a fixed set of keyword arguments in every scope; `context` carries only `lang`, `tz` and `active_test`.
 - Analytic lines of a journal item in a payroll entry are left out of the accounting scope whatever their account.
+- Countries and states (`res.country`, `res.country.state`) are readable in the accounting and CRM scopes, currencies (`res.currency`) in the CRM scope as well: master data without personal data, so a path such as `partner_id.country_id.code` works.
 
 ### HR red lines on every path of a request
 

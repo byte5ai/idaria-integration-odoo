@@ -262,7 +262,15 @@ const PINS: AccountingFilter = {
 };
 
 const SCHEMA: Record<string, Record<string, { type: string; relation?: string }>> = {
-  'res.partner': { name: { type: 'char' }, email: { type: 'char' }, invoice_ids: { type: 'one2many', relation: 'account.move' } },
+  'res.partner': {
+    name: { type: 'char' },
+    email: { type: 'char' },
+    invoice_ids: { type: 'one2many', relation: 'account.move' },
+    country_id: { type: 'many2one', relation: 'res.country' },
+    state_id: { type: 'many2one', relation: 'res.country.state' },
+  },
+  'res.country': { code: { type: 'char' } },
+  'res.country.state': { code: { type: 'char' } },
   'account.move': {
     name: { type: 'char' },
     move_type: { type: 'selection' },
@@ -377,6 +385,9 @@ describe('the accounting scope with the filter', () => {
       ['account.analytic.line', 'move_line_id.move_id.move_type'],
       // ... and "aged receivables".
       ['account.move.line', 'account_id.account_type'],
+      // Countries and states are master data of the scope.
+      ['account.move', 'partner_id.country_id.code'],
+      ['account.move.line', 'partner_id.state_id.code'],
       ['account.move.line', 'partner_id.email'],
       ['account.move.line', 'move_id.journal_id.code'],
       ['account.move', 'line_ids.account_id.code'],
