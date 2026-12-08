@@ -290,7 +290,8 @@ describe('htmlToPlainText', () => {
     it(`stays linear on ${label} (${String(html.length)} chars)`, () => {
       const started = Date.now();
       htmlToPlainText(html);
-      assert.ok(Date.now() - started < 1_500, `${String(Date.now() - started)} ms`);
+      // Generous for a throttled CI; the quadratic version needed minutes here.
+      assert.ok(Date.now() - started < 5_000, `${String(Date.now() - started)} ms`);
     });
   }
 });

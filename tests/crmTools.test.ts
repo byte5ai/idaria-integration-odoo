@@ -197,10 +197,9 @@ describe('propose → confirm (W1 opportunity)', () => {
     assert.equal(proposed['new_expected_revenue'], 20000);
     assert.equal(proposed['recorded_for'], 'Anna Beispiel');
     assert.equal(proposed['duplicate_count'], 1);
-    assert.deepEqual(proposed['duplicate_ids'], [70]);
     assert.deepEqual(proposed['duplicates'], ['#70 Workshop Q1 · ACME GmbH · New · 1000']);
     for (const [key, value] of Object.entries(proposed)) {
-      if (key === 'duplicates' || key === 'duplicate_ids') {
+      if (key === 'duplicates') {
         assert.ok(Array.isArray(value) && value.every((v) => typeof v !== 'object'), `column ${key} holds records`);
         continue;
       }
@@ -660,6 +659,5 @@ describe('empty Odoo values are left out, never shown as false (E2E B7)', () => 
     const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'Workshop' });
     assert.equal(proposed['duplicate_count'], 0);
     assert.equal('duplicates' in proposed, false);
-    assert.equal('duplicate_ids' in proposed, false);
   });
 });

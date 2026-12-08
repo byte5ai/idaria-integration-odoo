@@ -392,6 +392,12 @@ describe('CRM scope — tools and schema', () => {
       '[].create_uid:PERSON',
       '[].activity_user_id:PERSON',
       '[].author_id:PERSON',
+      // Review of #25: person-bearing many2one fields and free-text person/e-mail fields.
+      '[].parent_id:PERSON',
+      '[].default_user_id:PERSON',
+      '[].partner_assigned_id:PERSON',
+      '[].referred:PERSON',
+      '[].email_cc:EMAIL',
     ]) {
       assert.ok(paths.includes(expected), expected);
     }

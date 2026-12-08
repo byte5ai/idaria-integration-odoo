@@ -98,7 +98,13 @@ Every column Odoo returned keeps its name and field, so `non_personal_fields`
 entries such as `odoo_crm_execute:crm.lead/stage_id` and
 `odoo_crm_execute:mail.message/body` still match. The declared many2one paths
 name the label column, with the id column as dedup key (`[].partner_id`,
-`[].partner_id_id`). A table built from the result (`deliver_data`) shows
+`[].partner_id_id`); in a domain or `fields` the agent names the field itself
+(`['partner_id', '=', 14]`), the `_id` column exists in results only. As a bare
+name a one-word value could pass the shield's classifier in clear where the
+pair was masked, so the person-bearing many2one fields of the CRM models are
+declared (`partner_id`, `user_id`, `commercial_partner_id`, `parent_id`,
+`default_user_id`, `partner_assigned_id`, `author_id`, `create_uid`,
+`write_uid`, `activity_user_id`), plus `referred` and `email_cc`. A table built from the result (`deliver_data`) shows
 names, not `[id, name]` pairs.
 
 **What is written (ADR 0421 §1).** W1: `crm.lead` `create` with
@@ -141,7 +147,7 @@ each. A many2one value is its name, with its id in `<column>_id`:
 
 | Tool | Columns |
 |---|---|
-| propose opportunity | `ok`, `status: 'draft_pending'`, `nothing_written`, `replaced_previous_draft`, `expires_at`, `odoo_host`, `database`, `operation`, `new_name`, `new_partner` (name), `new_partner_id`, `new_expected_revenue`, `new_date_deadline`, `new_description`, `fixed_type`, `fixed_tag`, `fixed_stage`, `fixed_salesperson`, `log_note` (with a `<recorded_for>` placeholder), `recorded_for`, `next_step`, `duplicate_count`, and with duplicates `duplicate_ids` (ids) and `duplicates` (one line each: `#22 Website-Relaunch · Azure Interior · Proposition · 12000`; an unset customer or stage is left out of the line) |
+| propose opportunity | `ok`, `status: 'draft_pending'`, `nothing_written`, `replaced_previous_draft`, `expires_at`, `odoo_host`, `database`, `operation`, `new_name`, `new_partner` (name), `new_partner_id`, `new_expected_revenue`, `new_date_deadline`, `new_description`, `fixed_type`, `fixed_tag`, `fixed_stage`, `fixed_salesperson`, `log_note` (with a `<recorded_for>` placeholder), `recorded_for`, `next_step`, `duplicate_count`, and with duplicates `duplicates` (one line each, with the id: `#22 Website-Relaunch · Azure Interior · Proposition · 12000`; an unset customer or stage is left out of the line) |
 | propose note | … `lead_id`, `lead_name`, `lead_partner`, `note_text`, `note_footer` (placeholder), `recorded_for`, `next_step` |
 | confirm | `status: 'written'`, `operation`, `record_model`, `record_id`, `record_url`, the written fields (`name`, `partner`, `partner_id`, … or `lead_name`, `lead_partner`, `message_id`, `note_text`), `recorded_for`, for W1 `log_note_id` / `log_note_failed` / `log_note_message` |
 

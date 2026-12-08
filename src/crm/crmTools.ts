@@ -15,8 +15,9 @@
  * array either (E2E finding B11): the shield expands an object with one
  * record array into one row per record and copies every other column onto
  * each, so the new opportunity was repeated in every duplicate row. They are
- * one text line each in `duplicates`, with `duplicate_count` and
- * `duplicate_ids` beside them. A many2one value is its name in one column and
+ * one text line each in `duplicates` (with its id), with `duplicate_count`
+ * beside it. (A list of ids would be one `unknown` column to the shield and
+ * masked; the human reads the ids in the lines.) A many2one value is its name in one column and
  * its id in `<column>_id`, never an `[id, name]` pair (E2E finding B7). The
  * asking person's name is its own column (`recorded_for`), never inside a
  * text column.
@@ -234,7 +235,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       name: CRM_TOOL_NAMES.proposeOpportunity,
       description: [
         'Propose a new opportunity (crm.lead, type opportunity) in the Odoo CRM. Writes nothing:',
-        'it stores a draft for the person who asked and returns its preview as one row (columns new_*, fixed_*, log_note, recorded_for), with up to five open opportunities that look like duplicates (duplicate_count, duplicate_ids, and duplicates: one line each with id, name, customer, stage, expected revenue).',
+        'it stores a draft for the person who asked and returns its preview as one row (columns new_*, fixed_*, log_note, recorded_for), with up to five open opportunities that look like duplicates (duplicate_count, and duplicates: one line each with id, name, customer, stage, expected revenue).',
         'Only these fields can be set: name (required), partner_id (an existing customer id read with odoo_execute on res.partner), expected_revenue, date_deadline (YYYY-MM-DD), description (plain text).',
         `Fixed by the plugin: type opportunity, tag "${CRM_IDARIA_TAG}", Odoo's first stage, no salesperson, and an internal log note naming the person it was recorded for.`,
         "A new proposal replaces this person's open one. The draft expires after 15 minutes.",
@@ -556,7 +557,7 @@ function opportunityPreview(draft: CrmOpportunityDraft): Record<string, unknown>
     recorded_for: draft.recordedFor,
     duplicate_count: draft.duplicates.length,
     ...(draft.duplicates.length > 0
-      ? { duplicate_ids: draft.duplicates.map((d) => d.id), duplicates: draft.duplicates.map(duplicateLine) }
+      ? { duplicates: draft.duplicates.map(duplicateLine) }
       : {}),
   };
 }
