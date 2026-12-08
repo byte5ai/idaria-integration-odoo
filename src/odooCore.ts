@@ -373,6 +373,7 @@ export async function executeOdoo(
   // A many2one into a closed model (bank account, message …) keeps its id
   // only; a properties field is left out.
   if (resultFields !== undefined) result = withoutClosedValues(result, resultFields);
+  if (args.scope === 'accounting' && resultFields !== undefined) result = withoutAccountingTotals(args.model, result);
   if (noteFilter !== undefined) {
     result = noteFilter(result);
   }
@@ -700,6 +701,30 @@ function refusedCrmUserPath(paths: readonly string[]): string | undefined {
   return undefined;
 }
 
+/**
+ * Totals Odoo computes over every journal item, the ones the accounting
+ * filter leaves out included: a partner's balances and invoiced totals, a
+ * cost centre's balance. The accounting scope neither names nor returns them;
+ * sums come from `read_group` over the items it reads.
+ */
+function isAccountingTotal(model: string, field: string): boolean {
+  if (model === 'res.partner') return PARTNER_TOTALS.has(field) || field.startsWith('total_');
+  if (model === 'account.analytic.account') return ANALYTIC_ACCOUNT_TOTALS.has(field);
+  return false;
+}
+
+const PARTNER_TOTALS: ReadonlySet<string> = new Set(['credit', 'debit']);
+const ANALYTIC_ACCOUNT_TOTALS: ReadonlySet<string> = new Set(['balance', 'debit', 'credit']);
+
+/** A read result without the accounting totals of `model`. */
+function withoutAccountingTotals(model: string, result: unknown): unknown {
+  if (!Array.isArray(result)) return result;
+  return result.map((row) => {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) return row;
+    return Object.fromEntries(Object.entries(row as Record<string, unknown>).filter(([key]) => !isAccountingTotal(model, key)));
+  });
+}
+
 /** Fields of a person's private or personnel data, wherever they sit. */
 function isPersonnelField(segment: string): boolean {
   return HR_RED_LINE_FIELDS.has(segment) || segment.startsWith('private_') || segment.startsWith('emergency_')
@@ -927,7 +952,14 @@ const FILTERED_X2MANY_KEEP: ReadonlySet<string> = new Set(['account.move.line_id
 async function refusedAccountingPath(args: OdooExecuteArgs, fieldsOf: FieldsOf): Promise<OdooCoreError | undefined> {
   const shape = requestShape(args);
   if ('refusal' in shape) return shape.refusal;
-  return refusedRequestPaths(args, shape, fieldsOf, accountingStep, (_owner, segment) => isPersonnelField(segment), 'field_not_allowed');
+  return refusedRequestPaths(
+    args,
+    shape,
+    fieldsOf,
+    accountingStep,
+    (owner, segment) => isPersonnelField(segment) || isAccountingTotal(owner, segment),
+    'field_not_allowed',
+  );
 }
 
 /**

@@ -240,6 +240,8 @@ interface Structure {
   readonly employees: boolean;
   /** The analytic line's field for its journal item, from the schema. */
   readonly analyticItemField: string | undefined;
+  /** Whether analytic lines name an employee (timesheets installed). */
+  readonly analyticEmployee: boolean;
 }
 
 export interface AccountingExclusionsOptions {
@@ -271,7 +273,7 @@ export class AccountingExclusions implements AccountingFilter {
 
   async pinsFor(model: string): Promise<readonly PinTerm[] | undefined> {
     if (!EXCLUDING_MODELS.has(model)) return undefined;
-    const { accounts, journals, analyticItemField } = await this.currentStructure();
+    const { accounts, journals, analyticItemField, analyticEmployee } = await this.currentStructure();
     const terms: PinTerm[] = [];
     const notIn = (field: string, ids: readonly number[]): void => {
       if (ids.length > 0) terms.push([field, 'not in', [...ids]]);
@@ -308,6 +310,9 @@ export class AccountingExclusions implements AccountingFilter {
         notIn('partner_id', await this.privatePartners());
         break;
       case 'account.analytic.line': {
+        // Timesheet lines name an employee and carry their cost: HR data,
+        // read through the HR plugin only.
+        if (analyticEmployee) terms.push(['employee_id', '=', false]);
         notIn('general_account_id', accounts);
         notIn('partner_id', await this.privatePartners());
         // An analytic line of a journal item in a payroll entry, whatever its
@@ -345,11 +350,11 @@ export class AccountingExclusions implements AccountingFilter {
   }
 
   private async loadStructure(): Promise<Structure> {
-    const [accounts, journals, major, analyticItemField] = await Promise.all([
+    const [accounts, journals, major, analytic] = await Promise.all([
       this.payrollAccounts(),
       this.payrollJournals(),
       this.client.version().then(odooMajorVersion),
-      this.analyticItemField(),
+      this.analyticSchema(),
     ]);
     this.onUnmatched?.({ accounts: accounts.unmatched, journals: journals.unmatched });
     // An unknown version is treated as an old one: more is left out, not less.
@@ -359,12 +364,17 @@ export class AccountingExclusions implements AccountingFilter {
       journals: journals.ids,
       privatePartners,
       employees: privatePartners && (await this.modelExists('hr.employee')),
-      analyticItemField,
+      analyticItemField: analytic.itemField,
+      analyticEmployee: analytic.employee,
     };
   }
 
-  /** `move_line_id` (Odoo 16+) or `move_id` (15): the analytic line's many2one to its journal item. */
-  private async analyticItemField(): Promise<string | undefined> {
+  /**
+   * From the analytic line's schema: its many2one to the journal item
+   * (`move_line_id` on Odoo 16+, `move_id` on 15) and whether it names an
+   * employee (`employee_id`, timesheets).
+   */
+  private async analyticSchema(): Promise<{ readonly itemField: string | undefined; readonly employee: boolean }> {
     const fields = await this.client.execute({
       model: 'account.analytic.line',
       method: 'fields_get',
@@ -372,11 +382,9 @@ export class AccountingExclusions implements AccountingFilter {
       kwargs: { attributes: ['type', 'relation'] },
     });
     if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) throw new Error('unexpected Odoo answer');
-    for (const name of ['move_line_id', 'move_id']) {
-      const definition = (fields as Record<string, unknown>)[name] as { relation?: unknown } | undefined;
-      if (definition?.relation === 'account.move.line') return name;
-    }
-    return undefined;
+    const relationOf = (name: string): unknown => ((fields as Record<string, unknown>)[name] as { relation?: unknown } | undefined)?.relation;
+    const itemField = ['move_line_id', 'move_id'].find((name) => relationOf(name) === 'account.move.line');
+    return { itemField, employee: relationOf('employee_id') === 'hr.employee' };
   }
 
   /** Whether `model` is installed, from `ir.model`: no guessing from an error text. */

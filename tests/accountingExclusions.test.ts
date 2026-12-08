@@ -61,11 +61,14 @@ const JOURNALS = [
 ];
 
 /** What the fake Odoo answers for the filter's own lookups. */
-function odooAnswers(opts: { moves?: number[]; privates?: number[]; homes?: unknown; homeOnly?: number[]; hrInstalled?: number | Error; analyticItem?: string } = {}) {
+function odooAnswers(opts: { moves?: number[]; privates?: number[]; homes?: unknown; homeOnly?: number[]; hrInstalled?: number | Error; analyticItem?: string; timesheets?: boolean } = {}) {
   return (req: Sent): unknown => {
     const domain = JSON.stringify(req.positionalArgs[0] ?? []);
     if (req.model === 'account.analytic.line' && req.method === 'fields_get') {
-      return { [opts.analyticItem ?? 'move_line_id']: { type: 'many2one', relation: 'account.move.line' } };
+      return {
+        [opts.analyticItem ?? 'move_line_id']: { type: 'many2one', relation: 'account.move.line' },
+        ...(opts.timesheets === true ? { employee_id: { type: 'many2one', relation: 'hr.employee' } } : {}),
+      };
     }
     if (req.model === 'ir.model') {
       if (opts.hrInstalled instanceof Error) throw opts.hrInstalled;
@@ -242,6 +245,14 @@ describe('the accounting filter', () => {
     assert.deepEqual(pins?.slice(-2), [['partner_id', 'not in', [50, 51]], ['move_id.partner_id', 'not in', [50, 51]]]);
   });
 
+  it('leaves timesheet lines (analytic lines with an employee) out when timesheets are installed', async () => {
+    const settings = parsePayrollSettings({ accounts: '4120', journals: 'LOHN' });
+    const withTimesheets = new AccountingExclusions({ client: fakeOdoo(odooAnswers({ timesheets: true })).client, settings });
+    assert.deepEqual((await withTimesheets.pinsFor('account.analytic.line'))?.[0], ['employee_id', '=', false]);
+    const without = new AccountingExclusions({ client: fakeOdoo(odooAnswers()).client, settings });
+    assert.equal((await without.pinsFor('account.analytic.line'))?.some((t) => Array.isArray(t) && t[0] === 'employee_id'), false);
+  });
+
   it('resolves accounts and journals once per interval, payroll entries on every read', async () => {
     let now = 0;
     const { client, sent } = fakeOdoo(odooAnswers());
@@ -278,6 +289,8 @@ const SCHEMA: Record<string, Record<string, { type: string; relation?: string }>
   'res.partner': {
     name: { type: 'char' },
     email: { type: 'char' },
+    credit: { type: 'monetary' },
+    total_due: { type: 'monetary' },
     invoice_ids: { type: 'one2many', relation: 'account.move' },
     country_id: { type: 'many2one', relation: 'res.country' },
     state_id: { type: 'many2one', relation: 'res.country.state' },
@@ -288,6 +301,7 @@ const SCHEMA: Record<string, Record<string, { type: string; relation?: string }>
   'account.move': {
     name: { type: 'char' },
     move_type: { type: 'selection' },
+    amount_residual: { type: 'monetary' },
     partner_bank_id: { type: 'many2one', relation: 'res.partner.bank' },
     line_ids: { type: 'one2many', relation: 'account.move.line' },
     partner_id: { type: 'many2one', relation: 'res.partner' },
@@ -302,7 +316,12 @@ const SCHEMA: Record<string, Record<string, { type: string; relation?: string }>
   },
   'account.account': { code: { type: 'char' }, account_type: { type: 'selection' } },
   'account.journal': { code: { type: 'char' } },
-  'account.analytic.account': { name: { type: 'char' }, partner_id: { type: 'many2one', relation: 'res.partner' }, line_ids: { type: 'one2many', relation: 'account.analytic.line' } },
+  'account.analytic.account': {
+    name: { type: 'char' },
+    balance: { type: 'monetary' },
+    partner_id: { type: 'many2one', relation: 'res.partner' },
+    line_ids: { type: 'one2many', relation: 'account.analytic.line' },
+  },
   'account.analytic.line': { move_line_id: { type: 'many2one', relation: 'account.move.line' }, general_account_id: { type: 'many2one', relation: 'account.account' } },
 };
 
@@ -434,6 +453,30 @@ describe('the accounting scope with the filter', () => {
     );
     const outcome = await read(full.client, 'account.move', 'search_read', [[]]);
     if (outcome.ok) assert.deepEqual(outcome.result, [{ id: 1, name: 'INV/1', partner_bank_id: 3 }]);
+  });
+
+  it('neither names nor returns totals Odoo computes over every journal item', async () => {
+    const { client, sent } = scopeOdoo();
+    for (const [model, method, positionalArgs, kwargs] of [
+      ['res.partner', 'search_read', [[]], { fields: ['name', 'credit'] }],
+      ['res.partner', 'search_read', [[]], { fields: ['name', 'total_due'] }],
+      ['res.partner', 'search_count', [[['total_invoiced', '>', 1000]]], {}],
+      ['account.move', 'search_count', [[['partner_id.debit', '>', 0]]], {}],
+      ['account.analytic.account', 'search_read', [[]], { fields: ['name', 'balance'] }],
+      ['res.partner', 'search_read', [[]], { fields: ['name'], order: 'credit desc' }],
+    ] as const) {
+      const outcome = await read(client, model, method, [...positionalArgs], { ...kwargs });
+      assert.equal(outcome.ok, false, `${model} ${JSON.stringify(kwargs)} ${JSON.stringify(positionalArgs)}`);
+    }
+    assert.deepEqual(records(sent), []);
+    const full = fakeOdoo((req) =>
+      req.method === 'fields_get' ? (SCHEMA[req.model] ?? {}) : [{ id: 14, name: 'Azure Interior', credit: 1200, total_due: 300, email: 'info@example.com' }],
+    );
+    const outcome = await read(full.client, 'res.partner', 'search_read', [[]]);
+    if (outcome.ok) assert.deepEqual(outcome.result, [{ id: 14, name: 'Azure Interior', email: 'info@example.com' }]);
+    // Sums over the items the scope reads stay: open receivables per customer.
+    const sums = await read(client, 'account.move', 'read_group', [[['move_type', '=', 'out_invoice']], ['amount_residual:sum'], ['partner_id']]);
+    assert.equal(sums.ok, true);
   });
 
   it('leaves the HR and CRM scopes alone', async () => {
