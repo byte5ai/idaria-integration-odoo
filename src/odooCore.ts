@@ -272,6 +272,14 @@ export async function executeOdoo(
     if (violation !== undefined) {
       return { ok: false, error: { kind: 'hr_red_line_field', field: violation } };
     }
+    // The red line holds for every path of the request: domain, fields,
+    // groupings, aggregates and order, in the HR scope's accepted shape.
+    if (args.method !== 'fields_get') {
+      const shape = requestShape(args);
+      if ('refusal' in shape) return { ok: false, error: shape.refusal };
+      const field = redLinePath(args.model, shape.paths);
+      if (field !== undefined) return { ok: false, error: { kind: 'hr_red_line_field', field } };
+    }
   }
   if (args.model === 'res.users') {
     const refusal = checkResUsersRequest(args);
@@ -401,13 +409,37 @@ function findRedLineFieldViolation(
   return undefined;
 }
 
+/**
+ * A segment of a path that is a red line: a listed field, a field named like
+ * private or emergency data, a contract's pay fields on `hr.contract`, or
+ * anything behind the private address partner but who it is.
+ */
+function isRedLineSegment(model: string, segments: readonly string[], index: number): boolean {
+  const segment = segments[index] ?? '';
+  if (HR_RED_LINE_FIELDS.has(segment) || segment.startsWith('private_') || segment.startsWith('emergency_')) return true;
+  if (index === 0 && model === 'hr.contract' && HR_CONTRACT_BLOCKED_ALWAYS.has(segment)) return true;
+  if (segments[index - 1] === PRIVATE_ADDRESS_FIELD && !OUTSIDE_SCOPE_KEEP.has(segment)) return true;
+  return false;
+}
+
+/** Odoo 16 and older: the employee's private address, a partner. */
+const PRIVATE_ADDRESS_FIELD = 'address_home_id';
+
+/** The first path of the request that touches a red line, or `undefined`. */
+function redLinePath(model: string, paths: readonly string[]): string | undefined {
+  return paths.find((path) => {
+    const segments = path.split('.');
+    return segments.some((_, index) => isRedLineSegment(model, segments, index));
+  });
+}
+
 /** Drops the red-line fields of `model` from a result or a schema. */
 export function stripRedLineFields(model: string, value: unknown): unknown {
   if (Array.isArray(value)) return value.map((v) => stripRedLineFields(model, v));
   if (typeof value === 'object' && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [key, v] of Object.entries(value)) {
-      if (HR_RED_LINE_FIELDS.has(key)) continue;
+      if (HR_RED_LINE_FIELDS.has(key) || key.startsWith('private_') || key.startsWith('emergency_')) continue;
       if (model === 'hr.contract' && HR_CONTRACT_BLOCKED_ALWAYS.has(key)) continue;
       out[key] = stripRedLineFields(model, v);
     }
