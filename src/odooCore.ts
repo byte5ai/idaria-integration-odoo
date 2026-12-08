@@ -894,7 +894,9 @@ const PINNED_RELATIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   'account.move.line': new Set(['move_id', 'account_id', 'journal_id', 'partner_id']),
   'account.move': new Set(['journal_id', 'partner_id']),
   'account.payment': new Set(['move_id', 'journal_id', 'partner_id']),
-  'account.analytic.line': new Set(['general_account_id', 'partner_id']),
+  // `move_line_id` (`move_id` on Odoo 15): the filter keeps an analytic line
+  // only without a journal item or with one outside a payroll entry.
+  'account.analytic.line': new Set(['general_account_id', 'partner_id', 'move_line_id', 'move_id']),
 };
 
 /**

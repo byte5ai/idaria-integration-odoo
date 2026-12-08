@@ -37,8 +37,10 @@ const CRM_SCHEMA: Record<string, Record<string, { type: string; relation?: strin
     partner_id: { type: 'many2one', relation: 'res.partner' },
     stage_id: { type: 'many2one', relation: 'crm.stage' },
     team_id: { type: 'many2one', relation: 'crm.team' },
+    tag_ids: { type: 'many2many', relation: 'crm.tag' },
     message_ids: { type: 'one2many', relation: 'mail.message' },
   },
+  'crm.tag': { name: { type: 'char' } },
   'crm.team': { name: { type: 'char' }, member_ids: { type: 'many2many', relation: 'res.users' }, user_id: { type: 'many2one', relation: 'res.users' } },
   'res.partner': { name: { type: 'char' }, email: { type: 'char' }, bank_ids: { type: 'one2many', relation: 'res.partner.bank' }, country_id: { type: 'many2one', relation: 'res.country' } },
   'crm.stage': { name: { type: 'char' }, is_won: { type: 'boolean' } },
@@ -257,6 +259,8 @@ describe('CRM scope — the same request shape as the accounting scope', () => {
       crm('crm.lead', 'search_count', [[['team_id.member_ids.name', 'ilike', 'Erika']]]),
       crm('crm.lead', 'search_count', [[['partner_id.email', '=ilike', '%@example.com']]]),
       crm('crm.lead', 'search_count', [[['partner_id.country_id.name', '=', 'Deutschland'], ['stage_id.is_won', '=', false]]]),
+      // The CRM agent's recipes: open opportunities, created by idaria.
+      crm('crm.lead', 'search_read', [[['type', '=', 'opportunity'], ['stage_id.is_won', '=', false], ['tag_ids.name', '=', 'idaria']]], { fields: ['name'], order: 'date_deadline asc', limit: 50 }),
     ];
     for (const req of passed) {
       const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });

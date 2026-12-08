@@ -265,17 +265,19 @@ const SCHEMA: Record<string, Record<string, { type: string; relation?: string }>
   'res.partner': { name: { type: 'char' }, email: { type: 'char' }, invoice_ids: { type: 'one2many', relation: 'account.move' } },
   'account.move': {
     name: { type: 'char' },
+    move_type: { type: 'selection' },
     line_ids: { type: 'one2many', relation: 'account.move.line' },
     partner_id: { type: 'many2one', relation: 'res.partner' },
     journal_id: { type: 'many2one', relation: 'account.journal' },
   },
   'account.move.line': {
+    name: { type: 'char' },
     account_id: { type: 'many2one', relation: 'account.account' },
     move_id: { type: 'many2one', relation: 'account.move' },
     partner_id: { type: 'many2one', relation: 'res.partner' },
     balance: { type: 'monetary' },
   },
-  'account.account': { code: { type: 'char' } },
+  'account.account': { code: { type: 'char' }, account_type: { type: 'selection' } },
   'account.journal': { code: { type: 'char' } },
   'account.analytic.account': { name: { type: 'char' }, partner_id: { type: 'many2one', relation: 'res.partner' }, line_ids: { type: 'one2many', relation: 'account.analytic.line' } },
   'account.analytic.line': { move_line_id: { type: 'many2one', relation: 'account.move.line' }, general_account_id: { type: 'many2one', relation: 'account.account' } },
@@ -359,7 +361,7 @@ describe('the accounting scope with the filter', () => {
     const { client } = scopeOdoo();
     const refused: Array<[string, string]> = [
       ['account.analytic.account', 'partner_id.email'],
-      ['account.analytic.line', 'move_line_id.move_id.name'],
+      ['account.analytic.line', 'move_line_id.partner_id.email'],
       ['account.move.line', 'move_id.partner_id.email'],
       ['account.move', 'line_ids.partner_id.email'],
       ['account.analytic.account', 'line_ids.name'],
@@ -371,6 +373,10 @@ describe('the accounting scope with the filter', () => {
     const passed: Array<[string, string]> = [
       ['account.analytic.account', 'partner_id.name'],
       ['account.analytic.line', 'move_line_id.name'],
+      // The accounting agent's recipe "revenue by cost centre".
+      ['account.analytic.line', 'move_line_id.move_id.move_type'],
+      // ... and "aged receivables".
+      ['account.move.line', 'account_id.account_type'],
       ['account.move.line', 'partner_id.email'],
       ['account.move.line', 'move_id.journal_id.code'],
       ['account.move', 'line_ids.account_id.code'],
