@@ -133,6 +133,11 @@ describe('CRM scope — res.users is name-only', () => {
     return { outcome, calls };
   };
 
+  it('reads display_name in fields', async () => {
+    const { outcome } = await run('search_read', [[['name', 'ilike', 'max']]], { fields: ['id', 'display_name'] });
+    assert.equal(outcome.ok, true);
+  });
+
   it('allows name reads and strips any other field from the answer', async () => {
     const { outcome } = await run('search_read', [[['name', 'ilike', 'max']]], { fields: ['id', 'name'] }, [
       { id: 2, name: 'Max', login: 'max@example.com', email: 'max@example.com' },
@@ -151,6 +156,10 @@ describe('CRM scope — res.users is name-only', () => {
     ['login in order', 'search', [[]], { order: 'login asc' }],
     ['login as positional order of search', 'search', [[], 0, 10, 'login asc'], {}],
     ['login as positional order of search_read', 'search_read', [[], ['name'], 0, 10, 'login'], {}],
+    // display_name searches the login as well: readable in fields only.
+    ['display_name in the domain', 'search', [[['display_name', 'ilike', 'adm']]], {}],
+    ['display_name in the Odoo 16 args', 'search', [], { args: [['display_name', '=like', 'adm%']] }],
+    ['display_name in order', 'search_read', [[]], { fields: ['name'], order: 'display_name' }],
   ];
   for (const [label, method, args, kwargs] of refused) {
     it(`refuses ${label} without calling Odoo`, async () => {

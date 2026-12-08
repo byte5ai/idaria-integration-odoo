@@ -166,6 +166,12 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
  */
 export const RES_USERS_ALLOWED_FIELDS: ReadonlySet<string> = new Set(['id', 'name', 'display_name']);
 
+/**
+ * What a domain or `order` on `res.users` may name: `display_name` searches
+ * the login as well, so it is readable in `fields` only.
+ */
+const RES_USERS_QUERY_FIELDS: ReadonlySet<string> = new Set(['id', 'name']);
+
 
 /** The field allowlist of a model that has one (`res.users`, `mail.message`). */
 export function allowedFieldsOf(model: string): ReadonlySet<string> {
@@ -554,11 +560,11 @@ function checkResUsersRequest(args: OdooExecuteArgs): OdooCoreError | undefined 
       }
     }
   }
-  const domains = [args.kwargs['domain'], args.method === 'read' ? undefined : args.positionalArgs[0]];
+  const domains = [args.kwargs['domain'], args.kwargs['args'], args.method === 'read' ? undefined : args.positionalArgs[0]];
   for (const field of domains.flatMap((domain) => domainFields(domain))) {
-    if (!RES_USERS_ALLOWED_FIELDS.has(firstSegment(field))) return refuse(field);
+    if (!RES_USERS_QUERY_FIELDS.has(firstSegment(field))) return refuse(field);
   }
-  const orderField = refusedOrderField(args, RES_USERS_ALLOWED_FIELDS);
+  const orderField = refusedOrderField(args, RES_USERS_QUERY_FIELDS);
   return orderField === undefined ? undefined : refuse(orderField);
 }
 
