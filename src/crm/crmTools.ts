@@ -457,7 +457,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
           record_id: draft.leadId,
           record_url: leadUrl(verdict.origin, draft.leadId),
           lead_name: draft.leadName,
-          lead_partner: draft.leadPartner,
+          ...shown('lead_partner', draft.leadPartner),
           message_id: noteId,
           note_text: draft.text,
           note_footer: noteFooter('<recorded_for>'),
@@ -506,15 +506,30 @@ function noteFooter(recordedFor: string): string {
   return `— erfasst für ${recordedFor} (idaria)`;
 }
 
-/** The opportunity's fields as flat columns, `prefix` + field name. */
+/** Odoo's empty value (`false`), `null`, `undefined` and `''`: nothing to show. */
+function isEmptyValue(value: unknown): boolean {
+  return value === undefined || value === null || value === false || value === '';
+}
+
+/**
+ * `{ [key]: value }`, or nothing when the value is empty: an unset field is
+ * left out of a preview or result instead of showing a raw `false` / `null`
+ * ("Ansprechpartner: false", E2E finding B7). A many2one column that is left
+ * out also gives its declared `piiFields` path no leaf, as Odoo's `false` did.
+ */
+function shown(key: string, value: unknown): Record<string, unknown> {
+  return isEmptyValue(value) ? {} : { [key]: value };
+}
+
+/** The opportunity's set fields as flat columns, `prefix` + field name. */
 function opportunityColumns(draft: CrmOpportunityDraft, prefix: string): Record<string, unknown> {
   const v = draft.values;
   return {
     [`${prefix}name`]: v.name,
-    [`${prefix}partner`]: v.partnerId !== undefined ? [v.partnerId, draft.partnerName ?? String(v.partnerId)] : null,
-    [`${prefix}expected_revenue`]: v.expectedRevenue ?? null,
-    [`${prefix}date_deadline`]: v.dateDeadline ?? null,
-    [`${prefix}description`]: v.description ?? null,
+    ...shown(`${prefix}partner`, v.partnerId !== undefined ? [v.partnerId, draft.partnerName ?? String(v.partnerId)] : undefined),
+    ...shown(`${prefix}expected_revenue`, v.expectedRevenue),
+    ...shown(`${prefix}date_deadline`, v.dateDeadline),
+    ...shown(`${prefix}description`, v.description),
   };
 }
 
@@ -533,9 +548,9 @@ function opportunityPreview(draft: CrmOpportunityDraft): Record<string, unknown>
     duplicates: draft.duplicates.map((d) => ({
       duplicate_id: d.id,
       duplicate_name: d.name,
-      duplicate_partner: d.partner_id,
-      duplicate_stage: d.stage_id,
-      duplicate_expected_revenue: d.expected_revenue,
+      ...shown('duplicate_partner', d.partner_id),
+      ...shown('duplicate_stage', d.stage_id),
+      ...shown('duplicate_expected_revenue', d.expected_revenue),
     })),
   };
 }
@@ -547,7 +562,7 @@ function notePreview(draft: CrmNoteDraft): Record<string, unknown> {
     operation: 'internal log note on crm.lead (mail.mt_note), no mail',
     lead_id: draft.leadId,
     lead_name: draft.leadName,
-    lead_partner: draft.leadPartner,
+    ...shown('lead_partner', draft.leadPartner),
     note_text: draft.text,
     note_footer: noteFooter('<recorded_for>'),
     recorded_for: draft.recordedFor,

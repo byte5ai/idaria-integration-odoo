@@ -40,6 +40,10 @@ interface Harness {
   clock: { now: number };
   respond: (call: RpcCall) => Response | Promise<Response>;
   tagExists: boolean;
+  /** `crm.lead` `read` rows by id. */
+  leads: Record<number, Record<string, unknown>>;
+  /** `crm.lead` `search_read` rows (the duplicates). */
+  duplicateRows: Array<Record<string, unknown>>;
 }
 
 const PERSON_A: NativeToolCallContext = {
@@ -78,6 +82,8 @@ function harness(opts: { writesEnabled?: boolean; turns?: boolean } = {}): Harne
     clock: { now: Date.parse('2026-12-08T10:00:00Z') },
     respond: defaultRespond,
     tagExists: true,
+    leads: { 77: { id: 77, name: 'Workshop', partner_id: [5, 'ACME GmbH'] } },
+    duplicateRows: [{ id: 70, name: 'Workshop Q1', partner_id: [5, 'ACME GmbH'], stage_id: [1, 'New'], expected_revenue: 1000 }],
   };
   const readClient = {
     getDb: async () => 'idaria_crm_test',
@@ -85,8 +91,11 @@ function harness(opts: { writesEnabled?: boolean; turns?: boolean } = {}): Harne
       h.reads.push({ model, method });
       if (model === 'crm.tag') return h.tagExists ? [42] : [];
       if (model === 'res.partner') return (positionalArgs[0] as number[])[0] === 5 ? [{ id: 5, display_name: 'ACME GmbH' }] : [];
-      if (model === 'crm.lead' && method === 'read') return (positionalArgs[0] as number[])[0] === 77 ? [{ id: 77, name: 'Workshop', partner_id: [5, 'ACME GmbH'] }] : [];
-      if (model === 'crm.lead' && method === 'search_read') return [{ id: 70, name: 'Workshop Q1', partner_id: [5, 'ACME GmbH'], stage_id: [1, 'New'], expected_revenue: 1000 }];
+      if (model === 'crm.lead' && method === 'read') {
+        const lead = h.leads[(positionalArgs[0] as number[])[0] ?? 0];
+        return lead ? [lead] : [];
+      }
+      if (model === 'crm.lead' && method === 'search_read') return h.duplicateRows;
       return [];
     },
   } as unknown as OdooClient;
@@ -495,13 +504,16 @@ describe('who may propose and confirm (ADR 0421 §2–§4)', () => {
 
   it('a direct web chat without a conversation id is keyed by agent, channel and person', async () => {
     const h = harness();
-    const web: NativeToolCallContext = { agentSlug: 'chancenbert', channelType: 'web', callerPrincipalId: 'user:a' };
+    // Kernel v0.277.3: a web chat turn is `http` and states no name.
+    const web: NativeToolCallContext = { agentSlug: 'chancenbert', channelType: 'http', callerPrincipalId: 'user:dadee598-659f-4e0b-9a43-0123456789ab' };
     h.turn = { turnId: 't1', toolCall: web };
-    assert.equal((await call(h, 'odoo_crm_propose_opportunity', { name: 'X' }, web)).ok, true);
+    const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'X' }, web);
+    assert.equal(proposed.ok, true);
+    assert.equal(proposed['recorded_for'], 'eine Person im Web-Chat von idaria');
     h.turn = { turnId: 't2', toolCall: web };
     assert.equal((await call(h, 'odoo_crm_confirm', {}, web)).ok, true);
     const written = writes(h)[1];
-    assert.match(String(written?.kwargs?.['body']), /erfasst für user:a/);
+    assert.equal(written?.kwargs?.['body'], 'Angelegt durch idaria, erfasst für eine Person im Web-Chat von idaria.');
   });
 
   it('refuses a handed context that differs from the kernel turn scope', async () => {
@@ -524,5 +536,96 @@ describe('who may propose and confirm (ADR 0421 §2–§4)', () => {
     nextTurn(h);
     assert.equal((await call(h, 'odoo_crm_confirm', {})).code, 'crm_no_open_draft');
     assert.equal(h.rpc.length, 0);
+  });
+});
+
+describe('"erfasst für" names a person, never a user id (E2E B2)', () => {
+  const recordedFor = (context: NativeToolCallContext): string => {
+    const resolved = resolveCrmCall({ current: () => ({ turnId: 't1', toolCall: context }) }, context);
+    assert.equal(resolved.ok, true);
+    return resolved.ok ? resolved.call.recordedFor : '';
+  };
+  const base = { agentSlug: 'chancenbert', conversationId: 'c', callerPrincipalId: 'user:dadee598-659f-4e0b-9a43-0123456789ab' };
+
+  it('Teams: the display name the channel stated', () => {
+    assert.equal(
+      recordedFor({ ...base, channelType: 'teams', callerUserRef: { kind: 'teams', id: '29:x', displayName: '  Anna  Beispiel ' } }),
+      'Anna Beispiel',
+    );
+  });
+
+  it('folds line breaks and control characters of a name into spaces and cuts it at 120', () => {
+    assert.equal(
+      recordedFor({ ...base, channelType: 'teams', callerUserRef: { kind: 'teams', id: '29:x', displayName: 'Anna\nBeispiel\u2028(Vertrieb)\u0007' } }),
+      'Anna Beispiel (Vertrieb)',
+    );
+    const long = recordedFor({ ...base, channelType: 'teams', callerUserRef: { kind: 'teams', id: '29:x', displayName: 'A'.repeat(300) } });
+    assert.equal(long.length, 120);
+  });
+
+  const neutral: Array<[string, NativeToolCallContext, string]> = [
+    ['web chat', { ...base, channelType: 'http' }, 'eine Person im Web-Chat von idaria'],
+    ['Teams without a name', { ...base, channelType: 'teams', callerUserRef: { kind: 'teams', id: '29:x' } }, 'eine Person in Microsoft Teams'],
+    ['Teams with a blank name', { ...base, channelType: 'teams', callerUserRef: { kind: 'teams', id: '29:x', displayName: ' \n ' } }, 'eine Person in Microsoft Teams'],
+    ['another channel', { ...base, channelType: 'discord' }, 'eine Person über idaria'],
+    ['no channel type', { ...base }, 'eine Person über idaria'],
+  ];
+  for (const [label, context, expected] of neutral) {
+    it(`${label}: a neutral phrase, not the principal`, () => {
+      const text = recordedFor(context);
+      assert.equal(text, expected);
+      assert.doesNotMatch(text, /user:|dadee598|29:x/);
+    });
+  }
+
+  it('the note footer and log note of a web-chat write carry no user id', async () => {
+    const h = harness();
+    const web: NativeToolCallContext = { ...base, channelType: 'http' };
+    h.turn = { turnId: 't1', toolCall: web };
+    const proposed = await call(h, 'odoo_crm_propose_note', { lead_id: 77, text: 'Termin im Januar' }, web);
+    assert.equal(proposed.ok, true);
+    assert.doesNotMatch(JSON.stringify(proposed), /user:|dadee598/);
+    h.turn = { turnId: 't2', toolCall: web };
+    const written = await call(h, 'odoo_crm_confirm', {}, web);
+    assert.equal(written.ok, true);
+    const body = String(writes(h)[0]?.kwargs?.['body']);
+    assert.match(body, /— erfasst für eine Person im Web-Chat von idaria \(idaria\)$/);
+    assert.doesNotMatch(body + JSON.stringify(written), /user:|dadee598/);
+  });
+});
+
+describe('empty Odoo values are left out, never shown as false (E2E B7)', () => {
+  it('a note on a lead without customer has no lead_partner column', async () => {
+    const h = harness();
+    h.leads[78] = { id: 78, name: 'Ohne Kunde', partner_id: false };
+    const proposed = await call(h, 'odoo_crm_propose_note', { lead_id: 78, text: 'Rückruf' });
+    assert.equal(proposed.ok, true);
+    assert.equal('lead_partner' in proposed, false);
+    nextTurn(h);
+    const written = await call(h, 'odoo_crm_confirm', {});
+    assert.equal(written.ok, true);
+    assert.equal('lead_partner' in written, false);
+  });
+
+  it('an opportunity without customer, revenue, date or text lists only what is set', async () => {
+    const h = harness();
+    const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'Workshop Q1' });
+    assert.equal(proposed.ok, true);
+    for (const key of ['new_partner', 'new_expected_revenue', 'new_date_deadline', 'new_description']) {
+      assert.equal(key in proposed, false, key);
+    }
+    nextTurn(h);
+    const written = await call(h, 'odoo_crm_confirm', {});
+    for (const key of ['partner', 'expected_revenue', 'date_deadline', 'description']) {
+      assert.equal(key in written, false, key);
+    }
+  });
+
+  it('a duplicate without customer or stage has no such column, a revenue of 0 stays', async () => {
+    const h = harness();
+    h.duplicateRows = [{ id: 70, name: 'Workshop', partner_id: false, stage_id: false, expected_revenue: 0 }];
+    const proposed = await call(h, 'odoo_crm_propose_opportunity', { name: 'Workshop' });
+    const dup = (proposed['duplicates'] as Array<Record<string, unknown>>)[0];
+    assert.deepEqual(dup, { duplicate_id: 70, duplicate_name: 'Workshop', duplicate_expected_revenue: 0 });
   });
 });
