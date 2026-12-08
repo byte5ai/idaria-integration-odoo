@@ -272,8 +272,8 @@ export async function executeOdoo(
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
   if (args.scope === 'accounting' && args.method !== 'fields_get') {
-    const field = await refusedAccountingPath(args, deps);
-    if (field !== undefined) return { ok: false, error: { kind: 'field_not_allowed', model: args.model, field } };
+    const refusal = await refusedAccountingPath(args, deps);
+    if (refusal !== undefined) return { ok: false, error: refusal };
   }
   // Internal log notes only: the plugin adds the note pin and filters rows.
   let noteFilter: ((result: unknown) => unknown) | undefined;
@@ -584,58 +584,114 @@ const PERSONNEL_FIELDS = new Set<string>(['km_home_work', 'birthday', 'place_of_
 /** What a path into a model outside the accounting scope may still name: who it is. */
 const OUTSIDE_SCOPE_KEEP = new Set<string>(['id', 'name', 'display_name']);
 
-/** Domain operators that run a sub-domain on a related model (Odoo 17+). */
-const SUBDOMAIN_OPERATORS = new Set<string>(['any', 'not any']);
+/**
+ * The domain operators the accounting scope accepts. An allow-list: a
+ * sub-domain (`any`, `not any`, and the unchecked `any!` / `not any!` of newer
+ * Odoo versions) and any operator a later Odoo adds are refused.
+ */
+const ACCOUNTING_DOMAIN_OPERATORS: ReadonlySet<string> = new Set([
+  '=', '!=', '<', '<=', '>', '>=', '=?',
+  'like', 'not like', 'ilike', 'not ilike', '=like', 'not =like', '=ilike', 'not =ilike',
+  'in', 'not in', 'child_of', 'parent_of',
+]);
 
-/** The field of a `read_group` aggregate or grouping: `amount:sum`,
- *  `total:sum(amount)`, `date:month`. */
-function aggregateField(spec: string): string {
-  const inner = /^\s*[\w.]+\s*:\s*\w+\s*\(\s*([\w.]+)\s*\)\s*$/.exec(spec);
-  if (inner) return inner[1] ?? '';
-  return (spec.split(':')[0] ?? '').trim();
-}
+/** The logical operators of Odoo's prefix notation. */
+const DOMAIN_LOGIC: ReadonlySet<string> = new Set(['&', '|', '!']);
 
-/** The leaves of an Odoo domain (`[field, operator, value]`), at any depth of
- *  the prefix notation. */
-function domainLeaves(domain: unknown): Array<readonly [string, string]> {
-  if (!Array.isArray(domain)) return [];
-  const out: Array<readonly [string, string]> = [];
+const IDENT = '[A-Za-z_][A-Za-z0-9_]*';
+const PATH = `${IDENT}(?:\\.${IDENT})*`;
+/** A field path: `partner_id.name`. */
+const FIELD_PATH_RE = new RegExp(`^${PATH}$`);
+/** A `read_group` field: `amount`, `amount:sum` or `alias:agg(field)`. */
+const AGGREGATE_RE = new RegExp(`^(?:(${PATH})|(${PATH}):${IDENT}|${IDENT}:${IDENT}\\((${PATH})\\))$`);
+/** A `read_group` grouping: `partner_id` or `date:month`. */
+const GROUPBY_RE = new RegExp(`^(${PATH})(?::${IDENT})?$`);
+/** One part of an `order`: `date desc`, `name asc nulls last`. */
+const ORDER_PART_RE = new RegExp(`^\\s*(${PATH})(?:\\s+(?:asc|desc))?(?:\\s+nulls\\s+(?:first|last))?\\s*$`, 'i');
+
+type AccountingShape = { readonly paths: string[] } | { readonly refusal: OdooCoreError };
+
+/** Why a domain is not one the accounting scope reads, or `undefined`. */
+function refusedDomain(domain: unknown): string | undefined {
+  if (!Array.isArray(domain)) return 'the domain must be a list of conditions';
   for (const term of domain) {
-    if (Array.isArray(term) && typeof term[0] === 'string') {
-      out.push([term[0], typeof term[1] === 'string' ? term[1] : '']);
+    if (typeof term === 'string' && DOMAIN_LOGIC.has(term)) continue;
+    if (!Array.isArray(term) || term.length !== 3 || typeof term[0] !== 'string' || typeof term[1] !== 'string') {
+      return "every condition must be [field, operator, value] or one of '&', '|', '!'";
+    }
+    if (!ACCOUNTING_DOMAIN_OPERATORS.has(term[1])) return `operator '${term[1]}' is not allowed here`;
+    const value: unknown = term[2];
+    if (Array.isArray(value) ? value.some((v) => typeof v === 'object' && v !== null) : typeof value === 'object' && value !== null) {
+      return 'a condition value must be a scalar or a list of scalars';
     }
   }
+  return undefined;
+}
+
+/** The domains of a request: keyword `domain`, Odoo <= 16 `args`, positional. */
+function domainsOf(args: OdooExecuteArgs): unknown[] {
+  const out: unknown[] = [];
+  for (const key of ['domain', 'args']) if (key in args.kwargs) out.push(args.kwargs[key]);
+  if (args.method !== 'read' && args.positionalArgs.length > 0) out.push(args.positionalArgs[0]);
   return out;
 }
 
-/** Every field path a request names: domains (keyword, Odoo ≤16 `args`,
- *  positional), `fields`, `groupby`, aggregates, `order` / `orderby`. */
-function requestPaths(args: OdooExecuteArgs): { readonly paths: string[]; readonly subdomain?: string } {
+/** The positional slot of `fields`, `groupby` and `order` per method. */
+const POSITIONAL = {
+  search: { order: 3 },
+  search_count: {},
+  search_read: { fields: 1, order: 4 },
+  read: { fields: 1 },
+  read_group: { fields: 1, groupby: 2, order: 5 },
+} as const satisfies Record<string, { fields?: number; groupby?: number; order?: number }>;
+
+/**
+ * The shape the accounting scope accepts, and every field path the request
+ * names: domains (allow-listed operators, scalar values), `fields` (a field
+ * path; in `read_group` also `field:agg` or `alias:agg(field)`), `groupby`
+ * (`field` or `field:granularity`), `order` / `orderby` (`field [asc|desc]
+ * [nulls first|last]`). Anything else is refused.
+ */
+function accountingShape(args: OdooExecuteArgs): AccountingShape {
+  const refuse = (reason: string): AccountingShape => ({ refusal: { kind: 'domain_not_allowed', model: args.model, reason } });
   const paths: string[] = [];
-  const domains = [args.kwargs['domain'], args.kwargs['args'], args.method === 'read' ? undefined : args.positionalArgs[0]];
-  for (const [field, operator] of domains.flatMap((domain) => domainLeaves(domain))) {
-    if (SUBDOMAIN_OPERATORS.has(operator.trim().toLowerCase())) return { paths, subdomain: field };
-    paths.push(field);
+  for (const domain of domainsOf(args)) {
+    const reason = refusedDomain(domain);
+    if (reason !== undefined) return refuse(reason);
+    for (const term of domain as unknown[]) if (Array.isArray(term)) paths.push(term[0] as string);
   }
-  const lists = [args.kwargs['fields'], args.kwargs['groupby'], args.positionalArgs[1]];
-  if (args.method === 'read_group') lists.push(args.positionalArgs[2]);
-  for (const list of lists) {
-    const items = typeof list === 'string' ? [list] : Array.isArray(list) ? list : [];
-    for (const item of items) if (typeof item === 'string') paths.push(aggregateField(item));
+  const slots: { fields?: number; groupby?: number; order?: number } = POSITIONAL[args.method as keyof typeof POSITIONAL] ?? {};
+  const at = (slot: number | undefined): unknown[] => (slot !== undefined && args.positionalArgs.length > slot ? [args.positionalArgs[slot]] : []);
+  const kw = (key: string): unknown[] => (key in args.kwargs ? [args.kwargs[key]] : []);
+  const fieldRe = args.method === 'read_group' ? AGGREGATE_RE : FIELD_PATH_RE;
+  for (const list of [...kw('fields'), ...at(slots.fields)]) {
+    if (list === null || list === false) continue;
+    if (!Array.isArray(list)) return refuse('`fields` must be a list of field names');
+    for (const item of list) {
+      const match = typeof item === 'string' ? fieldRe.exec(item) : null;
+      if (!match) return refuse(`field '${String(item)}' is not a field name${args.method === 'read_group' ? ', field:agg or alias:agg(field)' : ''}`);
+      paths.push(match[1] ?? match[2] ?? match[3] ?? item);
+    }
   }
-  const positionalOrder =
-    args.method === 'search'
-      ? args.positionalArgs[3]
-      : args.method === 'search_read'
-        ? args.positionalArgs[4]
-        : args.method === 'read_group'
-          ? args.positionalArgs[5]
-          : undefined;
-  for (const order of [args.kwargs['order'], args.kwargs['orderby'], positionalOrder]) {
-    if (typeof order !== 'string') continue;
-    for (const part of order.split(',')) paths.push(aggregateField(part.trim().split(/\s+/)[0] ?? ''));
+  for (const spec of [...kw('groupby'), ...at(slots.groupby)]) {
+    const items = typeof spec === 'string' ? [spec] : spec;
+    if (!Array.isArray(items)) return refuse('`groupby` must be a field name or a list of them');
+    for (const item of items) {
+      const match = typeof item === 'string' ? GROUPBY_RE.exec(item) : null;
+      if (!match) return refuse(`grouping '${String(item)}' is not field or field:granularity`);
+      paths.push(match[1] ?? item);
+    }
   }
-  return { paths: paths.filter((path) => path !== '') };
+  for (const order of [...kw('order'), ...kw('orderby'), ...at(slots.order)]) {
+    if (order === null || order === false || order === '') continue;
+    if (typeof order !== 'string') return refuse('`order` must be a string');
+    for (const part of order.split(',')) {
+      const match = ORDER_PART_RE.exec(part);
+      if (!match) return refuse(`order '${part.trim()}' is not 'field [asc|desc]'`);
+      paths.push(match[1] ?? part);
+    }
+  }
+  return { paths };
 }
 
 /**
@@ -643,16 +699,19 @@ function requestPaths(args: OdooExecuteArgs): { readonly paths: string[]; readon
  * Each dotted path is followed through the models its relations point to
  * (`fields_get`, response-cached): a path may run through accounting models
  * freely; once it reaches a model outside the accounting scope it may only
- * name who that is (`id`, `name`, `display_name`). A sub-domain operator
- * (`any`, `not any`), a relation that cannot be resolved, and a field named
- * like private or personnel data are refused. Returns the first refused path.
+ * name who that is (`id`, `name`, `display_name`). A request outside the
+ * accepted shape ({@link accountingShape}: allow-listed operators only, so no
+ * sub-domain), a relation that cannot be resolved, and a field named like
+ * private or personnel data are refused. Returns the first refusal.
  */
 async function refusedAccountingPath(
   args: OdooExecuteArgs,
   deps: { client: OdooClient; responseCache?: OdooResponseCache },
-): Promise<string | undefined> {
-  const { paths, subdomain } = requestPaths(args);
-  if (subdomain !== undefined) return subdomain;
+): Promise<OdooCoreError | undefined> {
+  const shape = accountingShape(args);
+  if ('refusal' in shape) return shape.refusal;
+  const refuse = (field: string): OdooCoreError => ({ kind: 'field_not_allowed', model: args.model, field });
+  const { paths } = shape;
   const relations = new Map<string, Promise<Record<string, unknown> | undefined>>();
   const fieldsOf = (model: string): Promise<Record<string, unknown> | undefined> => {
     let known = relations.get(model);
@@ -676,7 +735,7 @@ async function refusedAccountingPath(
   };
   for (const raw of paths) {
     const segments = raw.split('.');
-    if (segments.some((segment) => isPersonnelField(segment))) return raw;
+    if (segments.some((segment) => isPersonnelField(segment))) return refuse(raw);
     let model = args.model;
     for (let i = 0; i < segments.length - 1; i += 1) {
       const field = (await fieldsOf(model))?.[segments[i] ?? ''];
@@ -684,11 +743,11 @@ async function refusedAccountingPath(
         typeof field === 'object' && field !== null && typeof (field as Record<string, unknown>)['relation'] === 'string'
           ? ((field as Record<string, unknown>)['relation'] as string)
           : undefined;
-      if (relation === undefined) return raw;
+      if (relation === undefined) return refuse(raw);
       if (!ALLOWED_MODELS.accounting.has(relation)) {
         const rest = segments.slice(i + 1);
         if (rest.length === 1 && OUTSIDE_SCOPE_KEEP.has(rest[0] ?? '')) break;
-        return raw;
+        return refuse(raw);
       }
       model = relation;
     }

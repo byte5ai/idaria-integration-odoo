@@ -194,11 +194,42 @@ describe('odoo.client for any other consumer', () => {
       request('account.analytic.line', 'search_count', { args: [['employee_id.wage', '>', 5000]] }, []),
       request('account.analytic.line', 'read_group', { orderby: 'employee_id.wage desc' }, [[], ['unit_amount:sum'], ['employee_id']]),
       request('account.analytic.line', 'read_group', {}, [[], ['total:sum(employee_id.wage)'], ['employee_id']]),
+      // Sub-domains without an access check, and any operator not on the allow-list.
+      request('res.partner', 'search_count', {}, [[['employee_ids', 'any!', [['wage', '>', 5000]]]]]),
+      request('res.partner', 'search_count', {}, [[['employee_ids', 'not any!', [['wage', '>', 5000]]]]]),
+      request('account.move', 'search_count', {}, [[['partner_id', 'ANY', [['name', '=', 'x']]]]]),
+      request('account.move', 'search_count', {}, [[['name', '<>', 'x']]]),
+      // A value that is a list of lists, or an object.
+      request('account.move', 'search_count', {}, [[['partner_id', 'in', [['employee_ids.wage', '>', 1]]]]]),
+      request('account.move', 'search_count', {}, [[['partner_id', '=', { wage: 1 }]]]),
+      // A domain that is not a list, wherever it sits.
+      request('account.move', 'search_count', {}, ["[('partner_id.employee_ids.wage', '>', 1)]"]),
+      request('account.move', 'search_count', { domain: "[('name', '=', 'x')]" }, []),
+      request('account.move', 'search', { args: null }, []),
+      request('account.move', 'search_read', { fields: ['name'] }, [[['name', '=', 'x', 'extra']]]),
+      // read_group fields, groupings and order only in their exact forms.
+      request('account.move.line', 'read_group', {}, [[], ['total:sum(balance) '], ['partner_id']]),
+      request('account.move.line', 'read_group', {}, [[], ['x:sum(balance),y:max(employee_id.wage)'], ['partner_id']]),
+      request('account.move.line', 'read_group', {}, [[], ['balance:sum'], ['partner_id:month:day']]),
+      request('account.move.line', 'search_read', { fields: ['name'], order: 'name desc, (select 1)' }),
+      request('account.move.line', 'search_read', { fields: 'name' }),
     ];
     for (const req of refused) {
       await assert.rejects(forOther(client).execute(req), OdooRequestNotAllowedError, JSON.stringify(req));
     }
     assert.deepEqual(recordCalls(sent), []);
+  });
+
+  it('passes the accepted forms of domains, aggregates, groupings and order', async () => {
+    const { client, sent } = recordingClient();
+    const passed = [
+      request('account.move', 'search_count', {}, [['|', ['name', 'ilike', 'x'], '!', ['state', 'not in', ['draft', 'cancel']]]]),
+      request('account.move', 'search_read', { fields: ['name'], order: 'date desc nulls last, name' }, [[['amount_total', '>=', 10], ['partner_id', 'child_of', 3]]]),
+      request('account.move.line', 'read_group', { orderby: 'balance desc' }, [[['move_id.partner_id.name', '=ilike', 'x%']], ['balance', 'balance:sum', 'total:sum(balance)'], ['partner_id', 'date:month']]),
+      request('account.move', 'search', {}, [[], 0, 5, 'date desc']),
+    ];
+    for (const req of passed) await forOther(client).execute(req);
+    assert.equal(recordCalls(sent).length, passed.length);
   });
 
   it('checks and sends one copy of the request: no getter or toJSON changes it afterwards', async () => {
