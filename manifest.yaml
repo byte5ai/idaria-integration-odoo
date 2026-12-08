@@ -123,7 +123,7 @@ setup:
     - key: "odoo_insecure_tls"
       type: "boolean"
       label: "TLS-Verifizierung deaktivieren (stillgelegt)"
-      help: "Stillgelegt seit 0.7.0, ohne Wirkung (integration-odoo#10): alle Odoo-Requests laufen über ctx.http mit TLS-Prüfung. Für ein Odoo mit privatem CA- oder selbstsigniertem Zertifikat das Zertifikat auf dem Host per NODE_EXTRA_CA_CERTS hinterlegen. Ein Schalter pro Plugin ist im Kernel angefragt (byte5ai/idaria#2381)."
+      help: "Stillgelegt seit 0.7.0, ohne Wirkung; das Feld entfällt im nächsten Release (integration-odoo#16). Alle Odoo-Requests laufen über ctx.http mit TLS-Prüfung. Für ein Odoo mit privatem CA- oder selbstsigniertem Zertifikat: in der Operator-UI bei diesem Plugin unter Berechtigungen → „TLS-Vertrauen“ den Odoo-Host wählen und das CA-Zertifikat (PEM) hinterlegen (ADR 0395). Die Prüfung bleibt an; NODE_EXTRA_CA_CERTS für den ganzen Kernel ist dafür nicht mehr nötig."
       required: false
       default: false
 
@@ -143,7 +143,7 @@ setup:
     - key: "odoo_entity_sync_enabled"
       type: "boolean"
       label: "Entity-Sync aktivieren"
-      help: "Registriert einen Background-Job, der res.partner / hr.employee / hr.department / account.journal periodisch in den Knowledge-Graph spiegelt. Der Job nutzt höchstens 40 der 60 ctx.http-Requests pro Minute, die das Plugin hat; der Rest bleibt für Chat-Tools frei."
+      help: "Registriert einen Background-Job, der res.partner / hr.employee / hr.department / account.journal periodisch in den Knowledge-Graph spiegelt. Der Job nutzt höchstens 40 der 120 ctx.http-Requests pro Minute, die das Plugin hat (permissions.network.rate_limit_per_minute); der Rest bleibt für Chat-Tools, Konsumenten-Plugins und das Schema-Seeding frei."
       required: false
       default: false
     - key: "odoo_entity_sync_interval_hours"
@@ -270,12 +270,29 @@ permissions:
       - "openregister"
       - "northdata"
   network:
+    # integration-odoo#16 — each host once. The kernel seeds a setup field's
+    # `default` into the install config (install + configure), so
+    # `$config.openregister_base_url` / `$config.northdata_base_url` already
+    # resolve to api.openregister.de / www.northdata.com; the literal default
+    # hosts listed next to them made `declared.network_hosts` (grants view,
+    # TLS trust host picker) name each of them twice.
     outbound:
       - "$config.odoo_url"                 # operator-entered Odoo host
-      - "$config.openregister_base_url"   # OpenRegister override (optional)
-      - "api.openregister.de"             # OpenRegister default
-      - "$config.northdata_base_url"      # NorthData override (optional)
-      - "www.northdata.com"               # NorthData default
+      - "$config.openregister_base_url"   # default https://api.openregister.de
+      - "$config.northdata_base_url"      # default https://www.northdata.com/_api
+    # integration-odoo#16 / ADR 0395 — the plugin's ctx.http budget, shared by
+    # every Odoo, OpenRegister and NorthData request (chat tools, consumer
+    # plugins, entity sync, odoo.schema seeding). Without a declaration the
+    # kernel allows 60/min; it caps a declaration at 600. 120 =
+    #   40  entity sync (paced, ENTITY_SYNC_REQUESTS_PER_MINUTE)
+    # + 30  odoo.schema seeding burst (one fields_get per whitelisted model
+    #       + authenticate; cached afterwards)
+    # + 30  CRM sub-agent turns (~3 concurrent turns x ~10 requests:
+    #       search_read on crm.lead / res.partner, stage + tag lookups,
+    #       create + message_post)
+    # + 20  headroom for accounting/HR turns and enrich_company.
+    # Requests past the budget wait and retry (src/odooHttp.ts), they do not fail.
+    rate_limit_per_minute: 120
   filesystem:
     scratch: false
 

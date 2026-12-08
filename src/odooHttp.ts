@@ -57,7 +57,8 @@ export function withRateLimitRetry(
 
 /**
  * Requests per minute the entity sync may use of the plugin's `ctx.http`
- * budget (60 per minute, shared with every chat tool and consumer plugin).
+ * budget (`permissions.network.rate_limit_per_minute`, 120 per minute,
+ * shared with every chat tool, consumer plugin and the schema seeding).
  * The rest stays free for interactive calls while a sync runs.
  */
 export const ENTITY_SYNC_REQUESTS_PER_MINUTE = 40;
@@ -111,10 +112,11 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
 /**
  * `odoo_insecure_tls` used to switch TLS verification off through a private
  * `undici` agent, which the kernel's egress check does not see. That agent
- * is gone and the setting has no effect. A private CA is trusted with
- * `NODE_EXTRA_CA_CERTS` on the host, which keeps verification on.
+ * is gone and the setting has no effect. A private CA is trusted per plugin
+ * and host by the operator ("TLS trust" in the plugin's grants, ADR 0395),
+ * which keeps verification on.
  */
 export const INSECURE_TLS_RETIRED_WARNING =
   '[odoo] odoo_insecure_tls is set but no longer disables TLS verification (byte5ai/idaria-integration-odoo#10). ' +
-  'To reach an Odoo with a private-CA or self-signed certificate, add that certificate to the host with ' +
-  'NODE_EXTRA_CA_CERTS (verification stays on).';
+  "To reach an Odoo with a private-CA or self-signed certificate, add its CA certificate under this plugin's " +
+  '"TLS trust" grant for the Odoo host (ADR 0395; verification stays on).';

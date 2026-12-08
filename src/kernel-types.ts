@@ -135,7 +135,6 @@ export interface OdooClientConfig {
   readonly ODOO_LOGIN?: string;
   readonly ODOO_API_KEY?: string;
   readonly ODOO_PROXY_MAX_BYTES: number;
-  readonly ODOO_INSECURE_TLS?: boolean;
 }
 
 export interface NorthDataClientConfig {

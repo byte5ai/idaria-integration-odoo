@@ -122,6 +122,7 @@ describe('Odoo requests go through ctx.http (#10)', () => {
     await client.checkCredentials();
     assert.equal(urls.length, 1);
     assert.ok(logs.some((l) => l.includes('no longer disables TLS verification')));
+    assert.ok(logs.some((l) => l.includes('"TLS trust" grant') && !l.includes('NODE_EXTRA_CA_CERTS')));
   });
 
   it('the plugin imports no undici of its own', () => {

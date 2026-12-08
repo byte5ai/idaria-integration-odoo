@@ -115,7 +115,6 @@ export class OdooClient {
     if (!config.ODOO_URL || !config.ODOO_LOGIN || !config.ODOO_API_KEY) {
       throw new Error('OdooClient.fromConfig called without required secrets');
     }
-    if (config.ODOO_INSECURE_TLS) console.warn(INSECURE_TLS_RETIRED_WARNING);
     return new OdooClient({
       url: config.ODOO_URL,
       db: config.ODOO_DB,

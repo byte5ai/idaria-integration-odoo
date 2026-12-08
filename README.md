@@ -32,11 +32,15 @@ the allow-list from `permissions.network.outbound`, the kernel's egress check
 and a per-plugin request budget, which the clients wait out on
 `HttpRateLimitError`. The plugin has no network dispatcher of its own (#10).
 
-`odoo_insecure_tls` is retired and has no effect. To reach an Odoo with a
-private-CA or self-signed certificate, add that certificate on the host with
-`NODE_EXTRA_CA_CERTS`; verification stays on. **LOCAL USE ONLY:** never
-disable TLS verification host-wide on a hosted instance. A per-plugin trust
-option on `ctx.http` is proposed in byte5ai/idaria#2381.
+The budget is declared in the manifest
+(`permissions.network.rate_limit_per_minute: 120`; the kernel default is 60,
+its cap 600). The entity sync is paced at 40 of them per minute.
+
+`odoo_insecure_tls` is retired, has no effect and goes away in the next
+release. To reach an Odoo with a private-CA or self-signed certificate, open
+the plugin in the operator UI, section **TLS trust**, choose the Odoo host and
+add the CA certificate (PEM) (ADR 0395). Verification stays on;
+`NODE_EXTRA_CA_CERTS` for the whole kernel is no longer needed for this.
 
 This package is a pure integration layer — no user-facing setup beyond Odoo
 connection credentials (see [`manifest.yaml`](manifest.yaml) for the full
