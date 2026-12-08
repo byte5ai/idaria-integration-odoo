@@ -72,12 +72,14 @@ function odooAnswers(opts: {
   moneyJournals?: number[];
   workContacts?: number[];
   userPartners?: number[];
+  /** The technical user sees no `work_contact_id` (no HR read rights). */
+  noWorkContactField?: boolean;
 } = {}) {
   return (req: Sent): unknown => {
     const domain = JSON.stringify(req.positionalArgs[0] ?? []);
     if (req.model === 'account.journal' && req.method === 'search') return opts.moneyJournals ?? [];
     if (req.model === 'hr.employee' && req.method === 'fields_get') {
-      return opts.workContacts ? { work_contact_id: { type: 'many2one', relation: 'res.partner' } } : {};
+      return opts.noWorkContactField ? {} : { work_contact_id: { type: 'many2one', relation: 'res.partner' } };
     }
     if (req.model === 'hr.employee' && domain.includes('work_contact_id')) {
       return (opts.workContacts ?? []).map((id, i) => ({ id: i + 1, work_contact_id: [id, 'Erika Musterfrau'] }));
@@ -285,6 +287,22 @@ describe('the accounting filter', () => {
     const journals = sent.find((s) => s.model === 'account.journal' && s.method === 'search');
     assert.deepEqual(journals?.positionalArgs[0], [['type', 'in', ['bank', 'cash']]]);
     assert.deepEqual(journals?.kwargs['context'], { active_test: false });
+  });
+
+  it('refuses on Odoo 17 when employees\' work contacts are not readable (no HR read rights); Odoo 16 goes by users', async () => {
+    const settings = parsePayrollSettings({ accounts: '4120', journals: 'LOHN' });
+    const logged: string[] = [];
+    const v17 = new AccountingExclusions({
+      client: fakeOdoo(odooAnswers({ moneyJournals: [20], userPartners: [61], noWorkContactField: true })).client,
+      settings,
+      log: (m) => void logged.push(m),
+    });
+    await assert.rejects(v17.pinsFor('account.move'));
+    assert.match(logged.join('\n'), /HR read rights/);
+    const { client, sent } = fakeOdoo(odooAnswers({ moneyJournals: [20], userPartners: [61], noWorkContactField: true }), '16.0');
+    await new AccountingExclusions({ client, settings }).pinsFor('account.move');
+    const moves = sent.find((s) => s.model === 'account.move' && s.method === 'search');
+    assert.match(JSON.stringify(moves?.positionalArgs), /"partner_id","in",\[61\]/);
   });
 
   it('without the HR app there are no employee contacts to leave out', async () => {

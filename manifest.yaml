@@ -78,11 +78,14 @@ setup:
 
       **Accounting scope.** Payroll accounts and journals, timesheet lines,
       payments to and from employees and private employee contacts are not
-      part of the accounting scope; set the
-      payroll account and journal codes below. On Odoo 17 and later the private
-      address belongs to the employee. Contacts that served as an employee's
-      private address before an upgrade to Odoo 17 are not recognised as such:
-      archive them, or mark them as no longer in use.
+      part of the accounting scope; set the payroll account and journal codes
+      below. The technical user needs read rights on employees (HR officer);
+      without them accounting reads are refused. On Odoo 17 and later the
+      private address belongs to the employee, and employees are recognised by
+      their work contact and user. A contact that served as an employee's
+      private address before an upgrade to Odoo 17 is not recognised: merge it
+      into the employee's work contact (Contacts → Merge), so that payments to
+      it are left out like those to the work contact.
     de: |
       ## Odoo-Verbindung einrichten
 
@@ -110,11 +113,15 @@ setup:
 
       **Buchhaltungsumfang.** Lohnkonten und -journale, Stundenzettel-Zeilen,
       Zahlungen an und von Mitarbeitern und private Mitarbeiterkontakte gehören
-      nicht zum Buchhaltungsumfang; trag
-      unten die Codes der Lohnkonten und -journale ein. Ab Odoo 17 gehört die
-      Privatadresse zum Mitarbeiter. Kontakte, die vor einem Upgrade auf Odoo 17
-      als Privatadresse eines Mitarbeiters dienten, werden nicht als solche
-      erkannt: archiviere sie oder kennzeichne sie als nicht mehr genutzt.
+      nicht zum Buchhaltungsumfang; trag unten die Codes der Lohnkonten und
+      -journale ein. Der Technical-User braucht Leserechte auf Mitarbeiter
+      (HR-Sachbearbeitung); ohne sie werden Buchhaltungsabfragen abgelehnt. Ab
+      Odoo 17 gehört die Privatadresse zum Mitarbeiter, und Mitarbeiter werden
+      an ihrem Arbeitskontakt und Benutzer erkannt. Ein Kontakt, der vor einem
+      Upgrade auf Odoo 17 als Privatadresse eines Mitarbeiters diente, wird
+      nicht erkannt: führe ihn mit dem Arbeitskontakt des Mitarbeiters zusammen
+      (Kontakte → Zusammenführen), damit Zahlungen an ihn wie die an den
+      Arbeitskontakt herausfallen.
   fields:
     - key: "odoo_url"
       type: "url"

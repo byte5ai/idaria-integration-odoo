@@ -17,7 +17,8 @@ Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 04
 - Timesheet lines (analytic lines that name an employee) are not part of the accounting scope; HR reads them through `@idaria/agent-odoo-hr`.
 - Payments to and from employees are not part of the accounting scope: entries in a bank or cash journal that name an employee's work contact (Odoo 17+) or the partner of an employee's user, with their items and payments.
 - The accounting scope neither names nor returns totals Odoo computes over every journal item: a partner's `credit`, `debit` and `total_*` fields and a cost centre's `balance`, `debit` and `credit`. Sums come from `read_group` over the items the scope reads.
-- Setup guide and README: on Odoo 17 and later, contacts that served as an employee's private address before the upgrade are not recognised as such; archive them.
+- The technical user needs read rights on employees: on Odoo 17 and later, when employees' work contacts are not readable, accounting reads are refused.
+- Setup guide and README: on Odoo 17 and later, a contact that served as an employee's private address before the upgrade is not recognised as such; merge it into the employee's work contact.
 - Analytic lines of a journal item in a payroll entry are left out of the accounting scope whatever their account.
 - Countries and states (`res.country`, `res.country.state`) are readable in the accounting and CRM scopes, currencies (`res.currency`) in the CRM scope as well: master data without personal data, so a path such as `partner_id.country_id.code` works.
 

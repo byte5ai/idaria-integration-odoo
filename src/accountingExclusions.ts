@@ -369,7 +369,7 @@ export class AccountingExclusions implements AccountingFilter {
       journals: journals.ids,
       privatePartners,
       employees,
-      workContactField: employees && (await this.hasField('hr.employee', 'work_contact_id', 'res.partner')),
+      workContactField: await this.workContactField(employees, major),
       moneyJournals: idsOf(await this.client.execute({
         model: 'account.journal',
         method: 'search',
@@ -397,6 +397,22 @@ export class AccountingExclusions implements AccountingFilter {
     const relationOf = (name: string): unknown => ((fields as Record<string, unknown>)[name] as { relation?: unknown } | undefined)?.relation;
     const itemField = ['move_line_id', 'move_id'].find((name) => relationOf(name) === 'account.move.line');
     return { itemField, employee: relationOf('employee_id') === 'hr.employee' };
+  }
+
+  /**
+   * Whether employees name their work contact. From Odoo 17 on every
+   * employee has one, a user or not, and payments to employees are booked on
+   * it: when the schema does not show the field (a technical user without HR
+   * read rights sees the public employee), those payments could not be
+   * recognised, so the filter refuses (an unknown version counts as 17+).
+   */
+  private async workContactField(employees: boolean, major: number | undefined): Promise<boolean> {
+    if (!employees) return false;
+    const present = await this.hasField('hr.employee', 'work_contact_id', 'res.partner');
+    if (!present && (major === undefined || major >= 17)) {
+      throw new Error("employees' work contacts are not readable (the technical user needs HR read rights)");
+    }
+    return present;
   }
 
   /** Whether `model` has `field`, a many2one to `relation`, from the schema. */
