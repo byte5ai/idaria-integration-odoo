@@ -5,6 +5,7 @@ import { executeOdoo } from '@idaria/integration-odoo';
 import type { OdooClient } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
 import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
+import { schemaAnswer } from './support/schema.js';
 
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
@@ -14,7 +15,7 @@ function stubClient(impl: (model: string, method: string) => unknown): OdooClien
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return {
     execute: async ({ model, method }: { model: string; method: string }) =>
-      impl(model, method),
+      schemaAnswer(method, impl(model, method)),
   } as any;
 }
 

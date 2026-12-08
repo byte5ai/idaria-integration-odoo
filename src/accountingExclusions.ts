@@ -38,6 +38,9 @@ export const PAYROLL_SETUP_KEYS = {
 /** One condition of an Odoo domain. */
 export type DomainTerm = readonly [field: string, operator: string, value: unknown];
 
+/** A condition or the `|` that joins the next two (prefix notation). */
+export type PinTerm = DomainTerm | '|';
+
 /** The models whose reads in the accounting scope get the conditions. */
 export const EXCLUDING_MODELS: ReadonlySet<string> = new Set([
   'account.account',
@@ -59,7 +62,7 @@ export const FILTER_UNAVAILABLE_TEXT = (model: string): string =>
 export interface AccountingFilter {
   /** The conditions for a read of `model`; `undefined` for a model without
    *  any. Rejects when they cannot be resolved. */
-  pinsFor(model: string): Promise<readonly DomainTerm[] | undefined>;
+  pinsFor(model: string): Promise<readonly PinTerm[] | undefined>;
 }
 
 type CodePattern =
@@ -235,6 +238,8 @@ interface Structure {
   readonly privatePartners: boolean;
   /** Whether the HR app is installed (`hr.employee` exists). */
   readonly employees: boolean;
+  /** The Odoo major version, `undefined` when unknown. */
+  readonly major: number | undefined;
 }
 
 export interface AccountingExclusionsOptions {
@@ -264,10 +269,10 @@ export class AccountingExclusions implements AccountingFilter {
     this.onUnmatched = opts.onUnmatched;
   }
 
-  async pinsFor(model: string): Promise<readonly DomainTerm[] | undefined> {
+  async pinsFor(model: string): Promise<readonly PinTerm[] | undefined> {
     if (!EXCLUDING_MODELS.has(model)) return undefined;
-    const { accounts, journals } = await this.currentStructure();
-    const terms: DomainTerm[] = [];
+    const { accounts, journals, major } = await this.currentStructure();
+    const terms: PinTerm[] = [];
     const notIn = (field: string, ids: readonly number[]): void => {
       if (ids.length > 0) terms.push([field, 'not in', [...ids]]);
     };
@@ -297,10 +302,16 @@ export class AccountingExclusions implements AccountingFilter {
         notIn('journal_id', journals);
         notIn('partner_id', await this.privatePartners());
         break;
-      case 'account.analytic.line':
+      case 'account.analytic.line': {
         notIn('general_account_id', accounts);
         notIn('partner_id', await this.privatePartners());
+        // An analytic line of a journal item in a payroll entry, whatever its
+        // account (Odoo 15 and older name the field `move_id`).
+        const moves = await this.payrollMoves();
+        const itemField = major !== undefined && major <= 15 ? 'move_id' : 'move_line_id';
+        if (moves.length > 0) terms.push('|', [itemField, '=', false], [`${itemField}.move_id`, 'not in', [...moves]]);
         break;
+      }
     }
     return terms;
   }
@@ -340,6 +351,7 @@ export class AccountingExclusions implements AccountingFilter {
       journals: journals.ids,
       privatePartners,
       employees: privatePartners && (await this.modelExists('hr.employee')),
+      major,
     };
   }
 

@@ -28,11 +28,34 @@ interface Call {
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
 
+/** What `fields_get` answers for the CRM models when a test's stub gives no schema. */
+const CRM_SCHEMA: Record<string, Record<string, { type: string; relation?: string }>> = {
+  'crm.lead': {
+    name: { type: 'char' },
+    user_id: { type: 'many2one', relation: 'res.users' },
+    create_uid: { type: 'many2one', relation: 'res.users' },
+    partner_id: { type: 'many2one', relation: 'res.partner' },
+    stage_id: { type: 'many2one', relation: 'crm.stage' },
+    team_id: { type: 'many2one', relation: 'crm.team' },
+    tag_ids: { type: 'many2many', relation: 'crm.tag' },
+    message_ids: { type: 'one2many', relation: 'mail.message' },
+  },
+  'crm.tag': { name: { type: 'char' } },
+  'res.country': { code: { type: 'char' }, name: { type: 'char' } },
+  'crm.team': { name: { type: 'char' }, member_ids: { type: 'many2many', relation: 'res.users' }, user_id: { type: 'many2one', relation: 'res.users' } },
+  'res.partner': { name: { type: 'char' }, email: { type: 'char' }, bank_ids: { type: 'one2many', relation: 'res.partner.bank' }, country_id: { type: 'many2one', relation: 'res.country' } },
+  'crm.stage': { name: { type: 'char' }, is_won: { type: 'boolean' } },
+};
+
 function stubClient(impl: (call: Call) => unknown, calls: Call[] = []): OdooClient {
   return {
     execute: async (req: Call) => {
       calls.push(req);
-      return impl(req);
+      const answer = impl(req);
+      if (req.method === 'fields_get' && (typeof answer !== 'object' || answer === null || Array.isArray(answer))) {
+        return CRM_SCHEMA[req.model] ?? {};
+      }
+      return answer;
     },
     getDb: async () => 'db',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -40,7 +63,7 @@ function stubClient(impl: (call: Call) => unknown, calls: Call[] = []): OdooClie
 }
 
 describe('CRM scope — models and overlap', () => {
-  it('lists the CRM models of ADR 0421', () => {
+  it('lists the CRM models of ADR 0421 and the master data without personal data', () => {
     assert.deepEqual([...ALLOWED_MODELS.crm].sort(), [
       'crm.lead',
       'crm.lost.reason',
@@ -49,9 +72,14 @@ describe('CRM scope — models and overlap', () => {
       'crm.team',
       'mail.activity.type',
       'mail.message',
+      'res.country',
+      'res.country.state',
+      'res.currency',
       'res.partner',
       'res.users',
     ]);
+    assert.equal(scopeForModel('res.country'), 'accounting');
+    assert.deepEqual(scopesForModel('res.currency'), ['accounting', 'crm']);
   });
 
   it('keeps res.partner primarily in accounting and every pre-0.9.0 model where it was', () => {
@@ -155,14 +183,20 @@ describe('CRM scope — no way past a user name through a relation', () => {
     });
   }
 
-  it('allows user_id.name and plain user_id', async () => {
-    for (const field of ['user_id.name', 'user_id.display_name', 'user_id']) {
+  it('allows user_id.name and plain user_id by id, not a text on user_id (it would search logins)', async () => {
+    for (const [field, value] of [['user_id.name', 'x'], ['user_id.display_name', 'x'], ['user_id', 7], ['user_id', false], ['user_id', [7, 8]]] as const) {
       const outcome = await executeOdoo(
-        { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', 'x']]], kwargs: {} },
+        { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[[field, '=', value]]], kwargs: {} },
         { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
       );
-      assert.equal(outcome.ok, true, field);
+      assert.equal(outcome.ok, true, `${field} ${JSON.stringify(value)}`);
     }
+    const text = await executeOdoo(
+      { scope: 'crm', model: 'crm.lead', method: 'search_count', positionalArgs: [[['user_id', '=like', 'adm%']]], kwargs: {} },
+      { client: stubClient(() => 0), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
+    );
+    assert.equal(text.ok, false);
+    if (!text.ok) assert.equal(text.error.kind, 'domain_not_allowed');
   });
 
   it('the CRM user rule is the CRM scope\'s; accounting follows a path by its target model (ADR 0424)', async () => {
@@ -216,6 +250,48 @@ describe('CRM scope — the same request shape as the accounting scope', () => {
       const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
       assert.equal(outcome.ok, false, JSON.stringify(req));
       if (!outcome.ok) assert.equal(outcome.error.kind, 'field_not_allowed', JSON.stringify(req));
+    }
+  });
+
+  it('follows a path by its target model: users and other models only to who they are, messages and bank accounts not at all', async () => {
+    const refused = [
+      crm('crm.lead', 'search_count', [[['team_id.member_ids.login', '=', 'x']]]),
+      crm('crm.lead', 'search_count', [[['team_id.user_id.login', '=', 'x']]]),
+      crm('crm.lead', 'search_count', [[['message_ids.body', 'ilike', 'x']]]),
+      crm('crm.lead', 'search_count', [[['message_ids.id', '=', 1]]]),
+      crm('crm.lead', 'search_count', [[['partner_id.bank_ids.acc_number', '=like', 'DE%']]]),
+    ];
+    for (const req of refused) {
+      const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      assert.equal(outcome.ok, false, JSON.stringify(req));
+      if (!outcome.ok) assert.equal(outcome.error.kind, 'field_not_allowed', JSON.stringify(req));
+    }
+    // A relation at the end of a path: a closed model never, a name-only one by id only.
+    for (const req of [
+      crm('crm.lead', 'search_count', [[['partner_id.bank_ids', '=like', 'DE89%']]]),
+      crm('res.partner', 'search_count', [[['bank_ids', '=like', 'DE89%']]]),
+      crm('res.partner', 'search_read', [[]], { fields: ['name', 'bank_ids'] }),
+      crm('crm.lead', 'search_count', [[['team_id.member_ids', 'ilike', 'adm']]]),
+    ]) {
+      const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      assert.equal(outcome.ok, false, JSON.stringify(req));
+    }
+    const passed = [
+      crm('crm.lead', 'search_count', [[['team_id.member_ids', 'in', [7]]]]),
+      crm('crm.lead', 'search_count', [[['partner_id', 'ilike', 'Azure']]]),
+      crm('crm.lead', 'search_count', [[['team_id.member_ids.name', 'ilike', 'Erika']]]),
+      crm('crm.lead', 'search_count', [[['partner_id.email', '=ilike', '%@example.com']]]),
+      crm('crm.lead', 'search_count', [[['partner_id.country_id.name', '=', 'Deutschland'], ['stage_id.is_won', '=', false]]]),
+      // Countries, states and currencies are master data of the scope.
+      crm('crm.lead', 'search_count', [[['partner_id.country_id.code', '=', 'DE']]]),
+      crm('res.country', 'search_read', [[['code', 'in', ['DE', 'AT']]]], { fields: ['name', 'code'] }),
+      crm('res.currency', 'search_read', [[]], { fields: ['name', 'symbol'] }),
+      // The CRM agent's recipes: open opportunities, created by idaria.
+      crm('crm.lead', 'search_read', [[['type', '=', 'opportunity'], ['stage_id.is_won', '=', false], ['tag_ids.name', '=', 'idaria']]], { fields: ['name'], order: 'date_deadline asc', limit: 50 }),
+    ];
+    for (const req of passed) {
+      const outcome = await executeOdoo(req, { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      assert.equal(outcome.ok, true, JSON.stringify(req));
     }
   });
 

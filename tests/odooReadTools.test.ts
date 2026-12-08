@@ -10,6 +10,7 @@ import {
 import type { OdooClient, OdooReadToolDeps } from '@idaria/integration-odoo';
 import { turnContext } from './support/turnContext.js';
 import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
+import { schemaAnswer } from './support/schema.js';
 
 const newBus = (): EntityRefBus =>
   new EntityRefBus({ getCurrentTurnId: () => turnContext.currentTurnId() });
@@ -27,7 +28,7 @@ function stubClient(
       model: string;
       method: string;
       kwargs: Record<string, unknown>;
-    }) => impl(model, method, kwargs),
+    }) => schemaAnswer(method, impl(model, method, kwargs)),
     version: async () => ({ server_version: '17.0', server_serie: '17.0' }),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as any;
@@ -123,8 +124,8 @@ describe('odoo_query refusals', () => {
     let called = false;
     const handler = createOdooQueryHandler({
       ...deps(
-        stubClient(() => {
-          called = true;
+        stubClient((_model, method) => {
+          if (method !== 'fields_get') called = true;
           return [];
         }),
       ),

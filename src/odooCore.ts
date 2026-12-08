@@ -2,7 +2,17 @@ import type { OdooClient } from './odooClient.js';
 import type { EntityRefBus } from './kernel-types.js';
 import { extractOdooEntityRefs } from './odooEntityExtractor.js';
 import { isCacheable, type OdooResponseCache } from './odooResponseCache.js';
-import { EXCLUDING_MODELS, type AccountingFilter, type DomainTerm } from './accountingExclusions.js';
+import { EXCLUDING_MODELS, type AccountingFilter, type PinTerm } from './accountingExclusions.js';
+import {
+  checkPaths,
+  isRecordIdValue,
+  isToMany,
+  refusedKwargs,
+  withoutClosedLabels,
+  type FieldsOf,
+  type PathStep,
+  type PathStepInput,
+} from './requestPolicy.js';
 import {
   MAIL_MESSAGE_ALLOWED_FIELDS,
   MAIL_MESSAGE_MODEL,
@@ -103,6 +113,10 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
     // other model in this scope.
     'account.analytic.account',
     'account.analytic.line',
+    // Master data without personal data: what a path may name about a
+    // partner's country or state (`partner_id.country_id.code`).
+    'res.country',
+    'res.country.state',
   ]),
   hr: new Set([
     'hr.employee',
@@ -137,6 +151,10 @@ export const ALLOWED_MODELS: Record<OdooScope, Set<string>> = {
     'mail.message',
     'res.partner',
     'res.users',
+    // Master data without personal data (also in the accounting scope).
+    'res.country',
+    'res.country.state',
+    'res.currency',
   ]),
 };
 
@@ -209,6 +227,11 @@ export const HR_RED_LINE_FIELDS = new Set<string>([
   // badge barcode are credentials, digits only, so no detector catches them.
   'pin',
   'barcode',
+  // Identity documents and permits (Odoo 17+: document copies as binaries).
+  'id_card',
+  'driving_license',
+  'has_work_permit',
+  'visa_no',
 ]);
 
 export const HR_CONTRACT_BLOCKED_ALWAYS = new Set<string>([
@@ -259,26 +282,41 @@ export async function executeOdoo(
       error: { kind: 'model_not_allowed', model: args.model, scope: args.scope },
     };
   }
+  // Every scope: the keyword arguments of the method, `context` limited.
+  const kwargsRefusal = refusedKwargs(args.method, args.kwargs);
+  if (kwargsRefusal !== undefined) {
+    return { ok: false, error: { kind: 'domain_not_allowed', model: args.model, reason: kwargsRefusal } };
+  }
+  const fieldsOf = schemaOf(args.scope, deps);
   // The CRM scope accepts the same request shape as the accounting scope
-  // (allow-listed operators, plain domains, exact field forms).
+  // (allow-listed operators, plain domains, exact field forms); its paths
+  // follow the target model: users by name only, other models only to who
+  // the record is.
+  let crmShape: Extract<RequestShape, { paths: string[] }> | undefined;
   if (args.scope === 'crm' && args.method !== 'fields_get') {
     const shape = requestShape(args);
     if ('refusal' in shape) return { ok: false, error: shape.refusal };
     const field = refusedCrmUserPath(shape.paths);
     if (field !== undefined) return { ok: false, error: { kind: 'field_not_allowed', model: args.model, field } };
+    crmShape = shape;
   }
   if (args.scope === 'hr') {
     const violation = findRedLineFieldViolation(args.model, args.kwargs);
     if (violation !== undefined) {
       return { ok: false, error: { kind: 'hr_red_line_field', field: violation } };
     }
-    // The red line holds for every path of the request: domain, fields,
-    // groupings, aggregates and order, in the HR scope's accepted shape.
+    // The red line holds for every path of the request (domain, fields,
+    // groupings, aggregates, order), by the model each field belongs to;
+    // a path leaves the HR models only to who the record is.
     if (args.method !== 'fields_get') {
       const shape = requestShape(args);
       if ('refusal' in shape) return { ok: false, error: shape.refusal };
-      const field = redLinePath(args.model, shape.paths);
-      if (field !== undefined) return { ok: false, error: { kind: 'hr_red_line_field', field } };
+      // Without `fields`, Odoo 16 `read_group` aggregates every numeric field.
+      if (args.method === 'read_group' && !namesFields(args)) {
+        return { ok: false, error: { kind: 'domain_not_allowed', model: args.model, reason: 'read_group needs `fields`: name the aggregates' } };
+      }
+      const refusal = await refusedRequestPaths(args, shape, fieldsOf, hrStep, isRedLineInRequest);
+      if (refusal !== undefined) return { ok: false, error: refusal };
     }
   }
   if (args.model === 'res.users') {
@@ -289,9 +327,16 @@ export async function executeOdoo(
     const refusal = checkMailMessageRequest(args);
     if (refusal !== undefined) return { ok: false, error: refusal };
   }
+  // After the model's own rules, which need no schema: the CRM paths by
+  // target model. `res.users` and `mail.message` have field allow-lists of
+  // their own that name no relation into a closed model.
+  if (crmShape !== undefined && !OWN_FIELD_RULES.has(args.model)) {
+    const refusal = await refusedRequestPaths(args, crmShape, fieldsOf, crmStep);
+    if (refusal !== undefined) return { ok: false, error: refusal };
+  }
   let filteredGroups = false;
   if (args.scope === 'accounting' && args.method !== 'fields_get') {
-    const refusal = await refusedAccountingPath(args, deps);
+    const refusal = await refusedAccountingPath(args, fieldsOf);
     if (refusal !== undefined) return { ok: false, error: refusal };
     if (EXCLUDING_MODELS.has(args.model)) {
       const filtered = await withAccountingFilter(args, deps);
@@ -314,9 +359,16 @@ export async function executeOdoo(
   if (filteredGroups) result = withoutGroupDomains(result);
   if (args.scope === 'hr') {
     result = stripRedLineFields(args.model, result);
+    if (args.model === 'hr.contract' && (args.method === 'read' || args.method === 'search_read')) {
+      result = keepFields(result, HR_CONTRACT_FIELDS);
+    }
   }
   if (args.model === 'res.users' && args.method !== 'fields_get') {
     result = keepFields(result, RES_USERS_ALLOWED_FIELDS);
+  }
+  // A many2one into a closed model (bank account, message …) keeps its id only.
+  if ((args.method === 'read' || args.method === 'search_read') && !OWN_FIELD_RULES.has(args.model)) {
+    result = withoutClosedLabels(result, await fieldsOf(args.model));
   }
   if (noteFilter !== undefined) {
     result = noteFilter(result);
@@ -414,27 +466,51 @@ function findRedLineFieldViolation(
 }
 
 /**
- * A segment of a path that is a red line: a listed field, a field named like
- * private or emergency data, a contract's pay fields on `hr.contract`, or
- * anything behind the private address partner but who it is.
+ * The fields of `hr.contract` a request may name and a result keeps: the
+ * contract's frame, not its pay (an allow-list, so a pay field a module adds
+ * stays out).
  */
-function isRedLineSegment(model: string, segments: readonly string[], index: number): boolean {
-  const segment = segments[index] ?? '';
-  if (HR_RED_LINE_FIELDS.has(segment) || segment.startsWith('private_') || segment.startsWith('emergency_')) return true;
-  if (index === 0 && model === 'hr.contract' && HR_CONTRACT_BLOCKED_ALWAYS.has(segment)) return true;
-  if (segments[index - 1] === PRIVATE_ADDRESS_FIELD && !OUTSIDE_SCOPE_KEEP.has(segment)) return true;
-  return false;
+export const HR_CONTRACT_FIELDS: ReadonlySet<string> = new Set([
+  'id', 'name', 'display_name', '__count', 'active', 'employee_id', 'department_id', 'job_id', 'company_id',
+  'date_start', 'date_end', 'trial_date_end', 'state', 'kanban_state', 'contract_type_id',
+  'resource_calendar_id', 'hr_responsible_id', 'create_date', 'write_date',
+]);
+
+/**
+ * A red-line field, by name and the model it belongs to: the listed fields,
+ * and fields named like pay (`*wage*`, `salary_*`, `*_yearly_cost*`,
+ * `hourly_cost`), private, emergency or localized personnel data
+ * (`private_*`, `emergency_*`, `l10n_*`); on Odoo 16 the employee's `phone`
+ * (the private one).
+ */
+function isRedLineName(model: string, field: string): boolean {
+  return (
+    HR_RED_LINE_FIELDS.has(field) ||
+    field.startsWith('private_') ||
+    field.startsWith('emergency_') ||
+    field.startsWith('l10n_') ||
+    field.startsWith('salary_') ||
+    field.includes('wage') ||
+    field.includes('_yearly_cost') ||
+    field === 'hourly_cost' ||
+    (model === 'hr.employee' && field === 'phone')
+  );
 }
 
-/** Odoo 16 and older: the employee's private address, a partner. */
-const PRIVATE_ADDRESS_FIELD = 'address_home_id';
+/** A red line in a request: a red-line field, or a contract field off the allow-list. */
+function isRedLineInRequest(model: string, field: string): boolean {
+  return isRedLineName(model, field) || (model === 'hr.contract' && !HR_CONTRACT_FIELDS.has(field));
+}
 
-/** The first path of the request that touches a red line, or `undefined`. */
-function redLinePath(model: string, paths: readonly string[]): string | undefined {
-  return paths.find((path) => {
-    const segments = path.split('.');
-    return segments.some((_, index) => isRedLineSegment(model, segments, index));
-  });
+/** A path step in the HR scope: on through HR models, who it is anywhere else. */
+function hrStep(input: PathStepInput): PathStep {
+  return ALLOWED_MODELS.hr.has(input.relation) ? 'on' : 'who';
+}
+
+/** A path step in the CRM scope: users by name only, on through CRM models, who it is anywhere else. */
+function crmStep(input: PathStepInput): PathStep {
+  if (input.relation === 'res.users') return 'who';
+  return ALLOWED_MODELS.crm.has(input.relation) ? 'on' : 'who';
 }
 
 /** Drops the red-line fields of `model` from a result or a schema. */
@@ -443,7 +519,7 @@ export function stripRedLineFields(model: string, value: unknown): unknown {
   if (typeof value === 'object' && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [key, v] of Object.entries(value)) {
-      if (HR_RED_LINE_FIELDS.has(key) || key.startsWith('private_') || key.startsWith('emergency_')) continue;
+      if (isRedLineName(model, key)) continue;
       if (model === 'hr.contract' && HR_CONTRACT_BLOCKED_ALWAYS.has(key)) continue;
       out[key] = stripRedLineFields(model, v);
     }
@@ -658,7 +734,15 @@ const GROUPBY_RE = new RegExp(`^(${PATH})(?::${IDENT})?$`);
 /** One part of an `order`: `date desc`, `name asc nulls last`. */
 const ORDER_PART_RE = new RegExp(`^\\s*(${PATH})(?:\\s+(?:asc|desc))?(?:\\s+nulls\\s+(?:first|last))?\\s*$`, 'i');
 
-type RequestShape = { readonly paths: string[] } | { readonly refusal: OdooCoreError };
+/** A domain condition by its path and value. */
+interface DomainLeaf {
+  readonly path: string;
+  readonly value: unknown;
+}
+
+type RequestShape =
+  | { readonly paths: string[]; readonly leaves: readonly DomainLeaf[] }
+  | { readonly refusal: OdooCoreError };
 
 /** Why a domain is not one the accounting scope reads, or `undefined`. */
 function refusedDomain(domain: unknown): string | undefined {
@@ -704,10 +788,15 @@ const POSITIONAL = {
 function requestShape(args: OdooExecuteArgs): RequestShape {
   const refuse = (reason: string): RequestShape => ({ refusal: { kind: 'domain_not_allowed', model: args.model, reason } });
   const paths: string[] = [];
+  const leaves: DomainLeaf[] = [];
   for (const domain of domainsOf(args)) {
     const reason = refusedDomain(domain);
     if (reason !== undefined) return refuse(reason);
-    for (const term of domain as unknown[]) if (Array.isArray(term)) paths.push(term[0] as string);
+    for (const term of domain as unknown[]) {
+      if (!Array.isArray(term)) continue;
+      paths.push(term[0] as string);
+      leaves.push({ path: term[0] as string, value: term[2] });
+    }
   }
   const slots: { fields?: number; groupby?: number; order?: number } = POSITIONAL[args.method as keyof typeof POSITIONAL] ?? {};
   const at = (slot: number | undefined): unknown[] => (slot !== undefined && args.positionalArgs.length > slot ? [args.positionalArgs[slot]] : []);
@@ -740,7 +829,7 @@ function requestShape(args: OdooExecuteArgs): RequestShape {
       paths.push(match[1] ?? part);
     }
   }
-  return { paths };
+  return { paths, leaves };
 }
 
 /**
@@ -755,7 +844,7 @@ async function withAccountingFilter(
 ): Promise<{ readonly request: OdooExecuteArgs } | { readonly error: OdooCoreError }> {
   const unavailable = { error: { kind: 'filter_unavailable', model: args.model } } as const;
   if (deps.accountingFilter === undefined) return unavailable;
-  let pins: readonly DomainTerm[] | undefined;
+  let pins: readonly PinTerm[] | undefined;
   try {
     pins = await deps.accountingFilter.pinsFor(args.model);
   } catch {
@@ -764,7 +853,9 @@ async function withAccountingFilter(
     return unavailable;
   }
   if (pins === undefined || pins.length === 0) return { request: args };
-  const terms = pins.map(([field, operator, value]) => [field, operator, Array.isArray(value) ? [...value] : value]);
+  const terms = pins.map((term) =>
+    typeof term === 'string' ? term : [term[0], term[1], Array.isArray(term[2]) ? [...term[2]] : term[2]],
+  );
   if (args.method === 'read') {
     if ('ids' in args.kwargs) {
       return { error: { kind: 'domain_not_allowed', model: args.model, reason: 'pass the ids of read as its first argument' } };
@@ -830,63 +921,115 @@ const FILTERED_X2MANY_KEEP: ReadonlySet<string> = new Set(['account.move.line_id
  * field named like private or personnel data are refused. Returns the first
  * refusal.
  */
-async function refusedAccountingPath(
-  args: OdooExecuteArgs,
-  deps: { client: OdooClient; responseCache?: OdooResponseCache },
-): Promise<OdooCoreError | undefined> {
+async function refusedAccountingPath(args: OdooExecuteArgs, fieldsOf: FieldsOf): Promise<OdooCoreError | undefined> {
   const shape = requestShape(args);
   if ('refusal' in shape) return shape.refusal;
-  const refuse = (field: string): OdooCoreError => ({ kind: 'field_not_allowed', model: args.model, field });
-  const { paths } = shape;
-  const relations = new Map<string, Promise<Record<string, unknown> | undefined>>();
-  const fieldsOf = (model: string): Promise<Record<string, unknown> | undefined> => {
-    let known = relations.get(model);
-    if (!known) {
-      known = executeCached(
-        {
-          scope: 'accounting',
-          model,
-          method: 'fields_get',
-          positionalArgs: [],
-          kwargs: { attributes: [...SCHEMA_FIELDS_GET_ATTRIBUTES] },
-        },
-        deps,
-      ).then(
-        (fields) => (typeof fields === 'object' && fields !== null ? (fields as Record<string, unknown>) : undefined),
-        () => undefined,
-      );
-      relations.set(model, known);
-    }
-    return known;
-  };
-  for (const raw of paths) {
-    const segments = raw.split('.');
-    if (segments.some((segment) => isPersonnelField(segment))) return refuse(raw);
-    let model = args.model;
-    for (let i = 0; i < segments.length - 1; i += 1) {
-      const field = (await fieldsOf(model))?.[segments[i] ?? ''];
-      const relation =
-        typeof field === 'object' && field !== null && typeof (field as Record<string, unknown>)['relation'] === 'string'
-          ? ((field as Record<string, unknown>)['relation'] as string)
-          : undefined;
-      if (relation === undefined) return refuse(raw);
-      const type = (field as Record<string, unknown>)['type'];
-      if (
-        (type === 'one2many' || type === 'many2many') &&
-        EXCLUDING_MODELS.has(relation) &&
-        !FILTERED_X2MANY_KEEP.has(`${model}.${segments[i] ?? ''}`)
-      ) {
-        return refuse(raw);
-      }
-      if (!ALLOWED_MODELS.accounting.has(relation)) {
-        const rest = segments.slice(i + 1);
-        if (rest.length === 1 && OUTSIDE_SCOPE_KEEP.has(rest[0] ?? '')) break;
-        return refuse(raw);
-      }
-      model = relation;
+  return refusedRequestPaths(args, shape, fieldsOf, accountingStep, (_owner, segment) => isPersonnelField(segment), 'field_not_allowed');
+}
+
+/**
+ * The paths of a request against the scope's steps: the first refused path
+ * (a field refused by `segment` counts as a red line in the HR scope), or a
+ * domain condition on a relation the scope names only by who the record is
+ * whose value is not record ids (a text there searches the target model by
+ * its own rules).
+ */
+async function refusedRequestPaths(
+  args: OdooExecuteArgs,
+  shape: Extract<RequestShape, { paths: string[] }>,
+  fieldsOf: FieldsOf,
+  step: (input: PathStepInput) => PathStep,
+  segment?: (owner: string, field: string) => boolean,
+  fieldRefusal: 'hr_red_line_field' | 'field_not_allowed' = args.scope === 'hr' ? 'hr_red_line_field' : 'field_not_allowed',
+): Promise<OdooCoreError | undefined> {
+  const verdict = await checkPaths(args.model, shape.paths, fieldsOf, step, segment);
+  if (verdict.refused !== undefined) {
+    const { path, by } = verdict.refused;
+    return by === 'field' && fieldRefusal === 'hr_red_line_field'
+      ? { kind: 'hr_red_line_field', field: path }
+      : { kind: 'field_not_allowed', model: args.model, field: path };
+  }
+  for (const leaf of shape.leaves) {
+    if (verdict.endsOnRelation.get(leaf.path) === 'who' && !isRecordIdValue(leaf.value)) {
+      return {
+        kind: 'domain_not_allowed',
+        model: args.model,
+        reason: `'${leaf.path}' takes record ids here; filter on '${leaf.path}.name' to match a name`,
+      };
     }
   }
   return undefined;
+}
+
+/** Models whose own field allow-list decides what a request names and a result holds. */
+const OWN_FIELD_RULES: ReadonlySet<string> = new Set(['res.users', 'mail.message']);
+
+/** Whether a request names its `fields` (keyword or positional), non-empty. */
+function namesFields(args: OdooExecuteArgs): boolean {
+  return [args.kwargs['fields'], args.positionalArgs[1]].some((list) => Array.isArray(list) && list.length > 0);
+}
+
+/**
+ * Many2one fields of a model the accounting filter narrows whose target the
+ * filter narrows by the same condition: a kept record points only to kept
+ * records through them.
+ */
+const PINNED_RELATIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'account.move.line': new Set(['move_id', 'account_id', 'journal_id', 'partner_id']),
+  'account.move': new Set(['journal_id', 'partner_id']),
+  'account.payment': new Set(['move_id', 'journal_id', 'partner_id']),
+  // `move_line_id` (`move_id` on Odoo 15): the filter keeps an analytic line
+  // only without a journal item or with one outside a payroll entry.
+  'account.analytic.line': new Set(['general_account_id', 'partner_id', 'move_line_id', 'move_id']),
+};
+
+/**
+ * Of the {@link PINNED_RELATIONS}, those whose condition carries along a
+ * chain of kept records: a record reached from a kept one through them is
+ * kept as well. A partner is not among them (a journal entry's lines may
+ * name other partners than the entry), so it goes on from the requested
+ * record only.
+ */
+const CHAIN_RELATIONS: ReadonlySet<string> = new Set(['move_id', 'account_id', 'journal_id', 'general_account_id']);
+
+/**
+ * A path step in the accounting scope. Into a model the accounting filter
+ * narrows, a path goes on only along relations the filter holds, from the
+ * requested record or a record reached from it that way: the pinned
+ * many2one fields ({@link PINNED_RELATIONS}; `partner_id` from the requested
+ * record only) and a journal entry's own lines. Any other many2one there
+ * names only who the record is, any other one2many / many2many is refused.
+ * Through the other accounting models a path goes on; anywhere else it names
+ * only who the record is.
+ */
+function accountingStep(input: PathStepInput): PathStep {
+  if (!EXCLUDING_MODELS.has(input.relation)) return ALLOWED_MODELS.accounting.has(input.relation) ? 'on' : 'who';
+  const kept = input.trail.every((model) => EXCLUDING_MODELS.has(model));
+  if (isToMany(input.type)) {
+    return kept && FILTERED_X2MANY_KEEP.has(`${input.from}.${input.field}`) ? 'on' : 'refuse';
+  }
+  const pinned = kept && PINNED_RELATIONS[input.from]?.has(input.field) === true;
+  if (!pinned) return 'who';
+  return input.index === 0 || CHAIN_RELATIONS.has(input.field) ? 'on' : 'who';
+}
+
+/** The fields of a model per request, response-cached: `relation` and `type` for the path rules. */
+function schemaOf(scope: OdooScope, deps: ExecuteDeps): FieldsOf {
+  const known = new Map<string, Promise<Record<string, unknown> | undefined>>();
+  return (model) => {
+    let fields = known.get(model);
+    if (!fields) {
+      fields = executeCached(
+        { scope, model, method: 'fields_get', positionalArgs: [], kwargs: { attributes: [...SCHEMA_FIELDS_GET_ATTRIBUTES] } },
+        deps,
+      ).then(
+        (value) => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined),
+        () => undefined,
+      );
+      known.set(model, fields);
+    }
+    return fields;
+  };
 }
 
 function firstSegment(field: string): string {
