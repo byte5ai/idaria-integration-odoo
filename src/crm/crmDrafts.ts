@@ -24,7 +24,7 @@ interface CrmDraftBase {
   readonly turnId: string;
   readonly createdAt: number;
   readonly expiresAt: number;
-  /** "recorded for" name: the channel's display name, else the principal. */
+  /** "recorded for": the channel's display name, else a neutral phrase (`recordedForOf`). */
   readonly recordedFor: string;
   /** Guarded host and database the preview named. */
   readonly target: { readonly host: string; readonly database: string };

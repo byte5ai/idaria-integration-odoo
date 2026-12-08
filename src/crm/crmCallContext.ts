@@ -44,8 +44,46 @@ export interface CrmCall {
   readonly turnId: string;
   readonly agentSlug: string;
   readonly callerPrincipalId: string;
-  /** The display name the channel stated, else the principal. */
+  /** Who the write is recorded for, as it goes into Odoo: the display name
+   *  the channel stated, else a neutral phrase ({@link recordedForOf}).
+   *  Never the principal: a raw user id is not a person (ADR 0421 §4). */
   readonly recordedFor: string;
+}
+
+/** Longest display name kept; a longer one is cut. */
+const MAX_RECORDED_FOR = 120;
+
+/**
+ * What "erfasst für" says when the channel stated no name. The web chat
+ * (`http`, kernel `webAccountOrigin`) states none in kernel v0.277.3: its turn
+ * has neither `origin.speaker` nor a channel identity, so `callerUserRef` is
+ * absent. The phrase names the channel, never the principal.
+ */
+const NEUTRAL_RECORDED_FOR: Readonly<Record<string, string>> = {
+  http: 'eine Person im Web-Chat von idaria',
+  teams: 'eine Person in Microsoft Teams',
+};
+const NEUTRAL_RECORDED_FOR_OTHER = 'eine Person über idaria';
+
+/**
+ * The "recorded for" text of a call: the channel's display name of the
+ * caller (control characters and runs of white space folded to one space,
+ * cut at {@link MAX_RECORDED_FOR} code points, so no surrogate pair is split),
+ * else the neutral phrase of the channel.
+ */
+export function recordedForOf(context: NativeToolCallContext | undefined): string {
+  const raw = context?.callerUserRef?.displayName;
+  const folded =
+    typeof raw === 'string'
+      ? raw
+          .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : '';
+  const name = Array.from(folded).slice(0, MAX_RECORDED_FOR).join('').trim();
+  if (name !== '') return name;
+  const channelType = nonEmpty(context?.channelType)?.trim().toLowerCase() ?? '';
+  return NEUTRAL_RECORDED_FOR[channelType] ?? NEUTRAL_RECORDED_FOR_OTHER;
 }
 
 export type CrmCallResolution =
@@ -157,7 +195,6 @@ export function resolveCrmCall(
   // A web-chat turn without a conversation id is keyed by agent, channel
   // type and person (ADR 0421 §2).
   const conversationId = nonEmpty(context?.conversationId) ?? '';
-  const displayName = nonEmpty(context?.callerUserRef?.displayName)?.trim().slice(0, 120);
   return {
     ok: true,
     call: {
@@ -165,7 +202,7 @@ export function resolveCrmCall(
       turnId,
       agentSlug,
       callerPrincipalId,
-      recordedFor: displayName ?? callerPrincipalId,
+      recordedFor: recordedForOf(context),
     },
   };
 }

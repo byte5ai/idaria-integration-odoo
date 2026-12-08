@@ -47,6 +47,7 @@ describe('CRM scope — models and overlap', () => {
       'crm.tag',
       'crm.team',
       'mail.activity.type',
+      'mail.message',
       'res.partner',
       'res.users',
     ]);
@@ -172,6 +173,194 @@ describe('CRM scope — no way past a user name through a relation', () => {
   });
 });
 
+describe('CRM scope — mail.message gives internal log notes of crm.lead only (E2E B3, ADR 0429)', () => {
+  const NOTE_SUBTYPE = 2;
+  const PIN = [['model', '=', 'crm.lead'], ['res_id', '=', 48]];
+  const FIELDS = ['id', 'date', 'body', 'subtype_id', 'message_type', 'author_id', 'res_id'];
+  const NOTE_PINS = [['message_type', '=', 'comment'], ['subtype_id', '=', NOTE_SUBTYPE]];
+  const note = (id: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    date: '2026-12-08 09:00:00',
+    body: `<p>Notiz ${String(id)}</p>`,
+    subtype_id: [NOTE_SUBTYPE, 'Note'],
+    message_type: 'comment',
+    author_id: [3, 'idaria CRM'],
+    model: 'crm.lead',
+    res_id: 48,
+    ...extra,
+  });
+  /** One chatter as Odoo would hold it: a note, a message, a filed e-mail, a notification, a note on another model. */
+  const CHATTER = [
+    note(129),
+    note(130, { subtype_id: [1, 'Discussions'], body: '<p>Nachricht an Follower</p>' }),
+    note(131, { message_type: 'email', subtype_id: false, body: '<p>Mail vom Kunden</p>', email_from: 'kunde@example.com' }),
+    note(132, { message_type: 'notification', subtype_id: [5, 'Opportunity Created'] }),
+    note(133, { model: 'hr.employee', res_id: 48 }),
+  ];
+  const run = async (
+    method: string,
+    positionalArgs: unknown[],
+    kwargs: Record<string, unknown>,
+    result: unknown = [],
+    opts: { subtypeRef?: unknown } = {},
+  ) => {
+    const calls: Call[] = [];
+    const published: unknown[] = [];
+    const client = stubClient((c) => {
+      if (c.model !== 'ir.model.data') return result;
+      if (opts.subtypeRef instanceof Error) throw opts.subtypeRef;
+      return opts.subtypeRef ?? ['mail.message.subtype', NOTE_SUBTYPE];
+    }, calls);
+    const outcome = await executeOdoo(
+      { scope: 'crm', model: 'mail.message', method, positionalArgs, kwargs },
+      { client, entityRefBus: { publish: (ref) => published.push(ref) } },
+    );
+    const messageCalls = calls.filter((c) => c.model === 'mail.message');
+    return { outcome, calls, messageCalls, published };
+  };
+
+  it('resolves mail.mt_note by its xmlid and pins every domain to notes', async () => {
+    const { calls, messageCalls } = await run('search_read', [PIN], { fields: FIELDS, order: 'date desc', limit: 20 }, []);
+    assert.deepEqual(calls[0], {
+      model: 'ir.model.data',
+      method: 'check_object_reference',
+      positionalArgs: ['mail', 'mt_note'],
+      kwargs: {},
+    });
+    assert.deepEqual(messageCalls[0]?.positionalArgs[0], [...PIN, ...NOTE_PINS]);
+    assert.deepEqual(messageCalls[0]?.kwargs['fields'], [...FIELDS, 'model']);
+    // search_count counts notes only: the pin is in the domain Odoo gets, not a row filter.
+    const count = await run('search_count', [], { domain: PIN }, 1);
+    assert.deepEqual(count.messageCalls[0]?.kwargs['domain'], [...PIN, ...NOTE_PINS]);
+    assert.equal(count.outcome.ok && count.outcome.result, 1);
+    const positionalCount = await run('search_count', [PIN], {}, 1);
+    assert.deepEqual(positionalCount.messageCalls[0]?.positionalArgs, [[...PIN, ...NOTE_PINS]]);
+    const ids = await run('search', [PIN, 0, 10], {}, [129]);
+    assert.deepEqual(ids.messageCalls[0]?.positionalArgs, [[...PIN, ...NOTE_PINS], 0, 10]);
+  });
+
+  it('delivers only the note when the chatter also holds a message, an e-mail and a notification', async () => {
+    const { outcome, published } = await run('search_read', [PIN], { fields: FIELDS }, CHATTER);
+    assert.equal(outcome.ok, true);
+    if (outcome.ok) {
+      const { model: _model, ...expected } = note(129);
+      void _model;
+      assert.deepEqual(outcome.result, [expected]);
+    }
+    assert.deepEqual(published, [], 'messages are no graph entities');
+  });
+
+  it('returns only the fields asked for, also when it read more to check the rows', async () => {
+    const { outcome, messageCalls } = await run('search_read', [PIN, ['body']], {}, CHATTER);
+    assert.deepEqual(messageCalls[0]?.positionalArgs[1], ['body', 'model', 'message_type', 'subtype_id']);
+    assert.equal(outcome.ok, true);
+    if (outcome.ok) assert.deepEqual(outcome.result, [{ body: '<p>Notiz 129</p>' }]);
+  });
+
+  it('allows several leads, a leading & and a repeated message_type = comment', async () => {
+    const several = [['model', '=', 'crm.lead'], ['res_id', 'in', [19, 48]], ['message_type', '=', 'comment']];
+    for (const [method, args, kwargs] of [
+      ['search_read', [several, FIELDS], {}],
+      ['search_read', [['&', ...PIN]], { fields: ['body'] }],
+      ['fields_get', [], {}],
+    ] as Array<[string, unknown[], Record<string, unknown>]>) {
+      const { outcome } = await run(method, args, kwargs, []);
+      assert.equal(outcome.ok, true, `${method} ${JSON.stringify(args)}`);
+    }
+  });
+
+  for (const [label, subtypeRef] of [
+    ['Odoo refuses the lookup', new Error('AccessError')],
+    ['the xmlid names another model', ['res.partner', 2]],
+    ['no id comes back', false],
+  ] as Array<[string, unknown]>) {
+    it(`reads nothing when the note subtype cannot be resolved: ${label}`, async () => {
+      const { outcome, messageCalls } = await run('search_read', [PIN], { fields: ['body'] }, CHATTER, { subtypeRef });
+      assert.equal(outcome.ok, false);
+      if (!outcome.ok) assert.equal(outcome.error.kind, 'domain_not_allowed');
+      assert.equal(messageCalls.length, 0);
+    });
+  }
+
+  const refused: Array<[string, string, unknown[], Record<string, unknown>, string]> = [
+    ['read by ids (any model)', 'read', [[129]], { fields: ['body'] }, 'method_not_allowed'],
+    ['read_group', 'read_group', [PIN, ['id'], ['author_id']], {}, 'method_not_allowed'],
+    ['no domain', 'search_read', [], { fields: ['body'] }, 'domain_not_allowed'],
+    ['an empty domain', 'search_read', [[]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['no model pin', 'search_read', [[['res_id', '=', 48]]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['no record pin', 'search_read', [[['model', '=', 'crm.lead']]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['another model', 'search_read', [[['model', '=', 'hr.employee'], ['res_id', '=', 1]]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['a second model leaf', 'search_read', [[...PIN, ['model', '!=', 'x']]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['model in a list', 'search_read', [[['model', 'in', ['crm.lead', 'hr.employee']], ['res_id', '=', 1]]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['res_id not an id', 'search_read', [[['model', '=', 'crm.lead'], ['res_id', '>', 0]]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['res_id list with a non-id', 'search_read', [[['model', '=', 'crm.lead'], ['res_id', 'in', [1, '2']]]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['an OR widening the pin', 'search_read', [['|', ...PIN]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['a NOT', 'search_read', [['!', ['model', '=', 'crm.lead'], ['res_id', '=', 48]]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['a pinned keyword domain next to an open positional one', 'search_read', [[]], { domain: PIN, fields: ['body'] }, 'domain_not_allowed'],
+    ['e-mails by message_type', 'search_read', [[...PIN, ['message_type', '=', 'email']]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['message_type in a list', 'search_read', [[...PIN, ['message_type', 'in', ['comment', 'email']]]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['a subtype of its own', 'search_read', [[...PIN, ['subtype_id', '=', 1]]], { fields: ['body'] }, 'domain_not_allowed'],
+    ['without fields', 'search_read', [PIN], {}, 'field_not_allowed'],
+    ['partner_ids in fields', 'search_read', [PIN], { fields: ['body', 'partner_ids'] }, 'field_not_allowed'],
+    ['email_from in fields', 'search_read', [PIN, ['email_from']], {}, 'field_not_allowed'],
+    ['attachment_ids in fields', 'search_read', [PIN], { fields: ['attachment_ids'] }, 'field_not_allowed'],
+    ['a dotted path in the domain', 'search_count', [[...PIN, ['author_id.email', '=', 'a@b.c']]], {}, 'field_not_allowed'],
+    ['another field in the domain', 'search_count', [[...PIN, ['email_from', '=', 'a@b.c']]], {}, 'field_not_allowed'],
+    ['another field in order', 'search_read', [PIN], { fields: ['body'], order: 'email_from' }, 'field_not_allowed'],
+    ['a dotted order', 'search_read', [PIN], { fields: ['body'], order: 'author_id.email' }, 'field_not_allowed'],
+    // No oracle: a filter or sort on content or author answers without reading it.
+    ['a body filter over search_count', 'search_count', [[...PIN, ['body', 'ilike', 'x']]], {}, 'field_not_allowed'],
+    ['an author filter over search_count', 'search_count', [[...PIN, ['author_id', 'ilike', 'x']]], {}, 'field_not_allowed'],
+    ['a body filter in a keyword domain', 'search', [], { domain: [...PIN, ['body', 'ilike', 'x']] }, 'field_not_allowed'],
+    ['order by author_id', 'search_read', [PIN], { fields: ['body'], order: 'author_id' }, 'field_not_allowed'],
+    ['order by body after an allowed field', 'search', [PIN], { order: 'date desc, body' }, 'field_not_allowed'],
+    ['order by author_id as positional argument', 'search', [PIN, 0, 10, 'author_id'], {}, 'field_not_allowed'],
+    ['order by subtype_id', 'search_read', [PIN], { fields: ['body'], order: 'subtype_id' }, 'field_not_allowed'],
+  ];
+  for (const [label, method, args, kwargs, kind] of refused) {
+    it(`refuses ${label} without calling Odoo`, async () => {
+      const { outcome, calls } = await run(method, args, kwargs);
+      assert.equal(outcome.ok, false);
+      if (!outcome.ok) assert.equal(outcome.error.kind, kind);
+      assert.equal(calls.length, 0);
+    });
+  }
+
+  it('allows id, date, model, res_id and message_type in domain and order', async () => {
+    const domain = [...PIN, ['id', '>', 1], ['date', '>=', '2026-01-01'], ['message_type', '=', 'comment']];
+    const { outcome } = await run('search_read', [domain], { fields: FIELDS, order: 'date desc, id, model, res_id, message_type' });
+    assert.equal(outcome.ok, true);
+  });
+
+  it('stays closed in the accounting and HR scopes', async () => {
+    for (const scope of ['accounting', 'hr'] as const) {
+      const outcome = await executeOdoo(
+        { scope, model: 'mail.message', method: 'search_read', positionalArgs: [PIN], kwargs: { fields: ['body'] } },
+        { client: stubClient(() => []), entityRefBus: newBus() },
+      );
+      assert.equal(outcome.ok, false, scope);
+    }
+  });
+
+  it('odoo_execute explains a refusal with the pin it needs', async () => {
+    const tool = createOdooExecuteTool('crm', { client: stubClient(() => []), entityRefBus: newBus() });
+    const answer = await tool.handle({ model: 'mail.message', method: 'search_read', positional_args: [[]], kwargs: { fields: ['body'] } });
+    assert.match(answer, /domain_not_allowed/);
+    assert.match(answer, /'model', '=', 'crm\.lead'/);
+    const typeAnswer = await tool.handle({ model: 'mail.message', method: 'search_read', positional_args: [[...PIN, ['message_type', '=', 'email']]], kwargs: { fields: ['body'] } });
+    assert.match(typeAnswer, /only internal log notes are readable/);
+    const fieldAnswer = await tool.handle({ model: 'mail.message', method: 'search_read', positional_args: [PIN], kwargs: { fields: ['email_from'] } });
+    assert.match(fieldAnswer, /field_not_allowed/);
+    assert.match(fieldAnswer, /Allowed: id, date, body/);
+    const oracleAnswer = await tool.handle({ model: 'mail.message', method: 'search_count', positional_args: [[...PIN, ['body', 'ilike', 'x']]] });
+    assert.match(oracleAnswer, /field_not_allowed/);
+    assert.match(oracleAnswer, /In the domain and `order` only: id, date, model, res_id, message_type\./);
+    const readAnswer = await tool.handle({ model: 'mail.message', method: 'read', positional_args: [[129]], kwargs: { fields: ['body'] } });
+    assert.match(readAnswer, /method_not_allowed — read\. Allowed on mail\.message: search, search_read, search_count, fields_get\./);
+    assert.match(tool.spec.description, /internal log notes of a `crm\.lead` record \(opportunity or lead\), nothing else/);
+  });
+});
+
 describe('CRM scope — tools and schema', () => {
   it('odoo_query (main connection) does not route into the CRM scope', async () => {
     const calls: Call[] = [];
@@ -199,9 +388,13 @@ describe('CRM scope — tools and schema', () => {
       '[].city:ADDRESS',
       '[].create_uid[1]:PERSON',
       '[].activity_user_id[1]:PERSON',
+      '[].author_id[1]:PERSON',
     ]) {
       assert.ok(paths.includes(expected), expected);
     }
+    // ADR 0429: the note text is not declared, so the operator's
+    // `non_personal_fields` entry can clear it; nothing else named `body`.
+    assert.equal((tool.piiFields ?? []).some((f) => f.path.includes('body')), false);
     assert.match(tool.spec.description, /crm scope/);
   });
 
