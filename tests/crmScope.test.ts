@@ -308,6 +308,14 @@ describe('CRM scope — mail.message gives internal log notes of crm.lead only (
     ['another field in the domain', 'search_count', [[...PIN, ['email_from', '=', 'a@b.c']]], {}, 'field_not_allowed'],
     ['another field in order', 'search_read', [PIN], { fields: ['body'], order: 'email_from' }, 'field_not_allowed'],
     ['a dotted order', 'search_read', [PIN], { fields: ['body'], order: 'author_id.email' }, 'field_not_allowed'],
+    // No oracle: a filter or sort on content or author answers without reading it.
+    ['a body filter over search_count', 'search_count', [[...PIN, ['body', 'ilike', 'x']]], {}, 'field_not_allowed'],
+    ['an author filter over search_count', 'search_count', [[...PIN, ['author_id', 'ilike', 'x']]], {}, 'field_not_allowed'],
+    ['a body filter in a keyword domain', 'search', [], { domain: [...PIN, ['body', 'ilike', 'x']] }, 'field_not_allowed'],
+    ['order by author_id', 'search_read', [PIN], { fields: ['body'], order: 'author_id' }, 'field_not_allowed'],
+    ['order by body after an allowed field', 'search', [PIN], { order: 'date desc, body' }, 'field_not_allowed'],
+    ['order by author_id as positional argument', 'search', [PIN, 0, 10, 'author_id'], {}, 'field_not_allowed'],
+    ['order by subtype_id', 'search_read', [PIN], { fields: ['body'], order: 'subtype_id' }, 'field_not_allowed'],
   ];
   for (const [label, method, args, kwargs, kind] of refused) {
     it(`refuses ${label} without calling Odoo`, async () => {
@@ -317,6 +325,12 @@ describe('CRM scope — mail.message gives internal log notes of crm.lead only (
       assert.equal(calls.length, 0);
     });
   }
+
+  it('allows id, date, model, res_id and message_type in domain and order', async () => {
+    const domain = [...PIN, ['id', '>', 1], ['date', '>=', '2026-01-01'], ['message_type', '=', 'comment']];
+    const { outcome } = await run('search_read', [domain], { fields: FIELDS, order: 'date desc, id, model, res_id, message_type' });
+    assert.equal(outcome.ok, true);
+  });
 
   it('stays closed in the accounting and HR scopes', async () => {
     for (const scope of ['accounting', 'hr'] as const) {
@@ -338,9 +352,12 @@ describe('CRM scope — mail.message gives internal log notes of crm.lead only (
     const fieldAnswer = await tool.handle({ model: 'mail.message', method: 'search_read', positional_args: [PIN], kwargs: { fields: ['email_from'] } });
     assert.match(fieldAnswer, /field_not_allowed/);
     assert.match(fieldAnswer, /Allowed: id, date, body/);
+    const oracleAnswer = await tool.handle({ model: 'mail.message', method: 'search_count', positional_args: [[...PIN, ['body', 'ilike', 'x']]] });
+    assert.match(oracleAnswer, /field_not_allowed/);
+    assert.match(oracleAnswer, /In the domain and `order` only: id, date, model, res_id, message_type\./);
     const readAnswer = await tool.handle({ model: 'mail.message', method: 'read', positional_args: [[129]], kwargs: { fields: ['body'] } });
     assert.match(readAnswer, /method_not_allowed — read\. Allowed on mail\.message: search, search_read, search_count, fields_get\./);
-    assert.match(tool.spec.description, /internal log notes of an opportunity, nothing else/);
+    assert.match(tool.spec.description, /internal log notes of a `crm\.lead` record \(opportunity or lead\), nothing else/);
   });
 });
 

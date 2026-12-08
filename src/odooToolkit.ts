@@ -6,6 +6,7 @@ import {
   allowedMethodsOf,
   executeOdoo,
   MAIL_MESSAGE_ALLOWED_FIELDS,
+  MAIL_MESSAGE_QUERY_FIELDS,
   type OdooScope,
 } from './odooCore.js';
 import type { OdooClient } from './odooClient.js';
@@ -182,7 +183,7 @@ export function createOdooExecuteTool(
           ? '`res.users` is readable for its name only: name `fields` from id, name, display_name; other fields, `read_group` and reads without `fields` are rejected. Opportunities are `crm.lead` records with `type = opportunity`.'
           : '',
         scope === 'crm'
-          ? `\`mail.message\` gives the internal log notes of an opportunity, nothing else: messages and e-mails of the chatter are not readable. Only search, search_read and search_count; the domain must contain ['model', '=', 'crm.lead'] and ['res_id', '=', <lead id>] (or 'in' a list of lead ids), joined by AND only; the plugin adds the note filter itself (do not filter on message_type or subtype_id); name \`fields\` from ${[...MAIL_MESSAGE_ALLOWED_FIELDS].join(', ')}.`
+          ? `\`mail.message\` gives the internal log notes of a \`crm.lead\` record (opportunity or lead), nothing else: messages and e-mails of the chatter are not readable. Only search, search_read and search_count; the domain must contain ['model', '=', 'crm.lead'] and ['res_id', '=', <lead id>] (or 'in' a list of lead ids), joined by AND only; the plugin adds the note filter itself (do not filter on message_type or subtype_id); name \`fields\` from ${[...MAIL_MESSAGE_ALLOWED_FIELDS].join(', ')}; the domain and \`order\` may only name ${[...MAIL_MESSAGE_QUERY_FIELDS].join(', ')}.`
           : '',
       ]
         .filter((s) => s.length > 0)
@@ -237,7 +238,9 @@ export function createOdooExecuteTool(
             case 'hr_red_line_field':
               return `Error: hr_red_line_field — field \`${outcome.error.field}\` ist server-side gesperrt. Nicht abrufbar.`;
             case 'field_not_allowed':
-              return `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here. Allowed: ${[...allowedFieldsOf(outcome.error.model)].join(', ')}.`;
+              return `Error: field_not_allowed — ${outcome.error.model}: \`${outcome.error.field}\` is not readable here. Allowed: ${[...allowedFieldsOf(outcome.error.model)].join(', ')}.${
+                outcome.error.model === 'mail.message' ? ` In the domain and \`order\` only: ${[...MAIL_MESSAGE_QUERY_FIELDS].join(', ')}.` : ''
+              }`;
             case 'domain_not_allowed':
               return `Error: domain_not_allowed — ${outcome.error.model}: ${outcome.error.reason}.`;
           }

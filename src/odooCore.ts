@@ -2,9 +2,15 @@ import type { OdooClient } from './odooClient.js';
 import type { EntityRefBus } from './kernel-types.js';
 import { extractOdooEntityRefs } from './odooEntityExtractor.js';
 import { isCacheable, type OdooResponseCache } from './odooResponseCache.js';
-import { MAIL_MESSAGE_ALLOWED_FIELDS, MAIL_MESSAGE_MODEL, NOTE_MESSAGE_TYPE, pinToNotes } from './crm/crmNotes.js';
+import {
+  MAIL_MESSAGE_ALLOWED_FIELDS,
+  MAIL_MESSAGE_MODEL,
+  MAIL_MESSAGE_QUERY_FIELDS,
+  NOTE_MESSAGE_TYPE,
+  pinToNotes,
+} from './crm/crmNotes.js';
 
-export { MAIL_MESSAGE_ALLOWED_FIELDS, MAIL_MESSAGE_MODEL } from './crm/crmNotes.js';
+export { MAIL_MESSAGE_ALLOWED_FIELDS, MAIL_MESSAGE_MODEL, MAIL_MESSAGE_QUERY_FIELDS } from './crm/crmNotes.js';
 
 export type OdooScope = 'accounting' | 'hr' | 'crm';
 
@@ -419,8 +425,9 @@ function isRecordId(value: unknown): boolean {
  *   `res_id` is refused, so the pin cannot be widened; a leaf on
  *   `message_type` may only repeat `= 'comment'`, a leaf on `subtype_id` is
  *   refused (the plugin sets it);
- * - domain, `fields` and `order` name only {@link MAIL_MESSAGE_ALLOWED_FIELDS},
- *   without dotted paths (no `author_id.email`);
+ * - `fields` names only {@link MAIL_MESSAGE_ALLOWED_FIELDS}; domain and `order`
+ *   only the narrower {@link MAIL_MESSAGE_QUERY_FIELDS} (no filter or sort on
+ *   `body`, `author_id` …), all without dotted paths (no `author_id.email`);
  * - `search_read` names its `fields`; the result keeps only those fields and
  *   only notes of a `crm.lead` (`crm/crmNotes.ts`).
  */
@@ -443,7 +450,9 @@ function checkMailMessageRequest(args: OdooExecuteArgs): OdooCoreError | undefin
         return refuseDomain(`only a plain conjunction of conditions is allowed (no '|' or '!'); ${PIN_REASON}`);
       }
       const [field, operator, value] = term as [string, unknown, unknown];
-      if (!MAIL_MESSAGE_ALLOWED_FIELDS.has(field)) return refuseField(field);
+      // Before the allowlist: the plugin's own pin gets its own reason.
+      if (field === 'subtype_id') return refuseDomain(NOTES_ONLY_REASON);
+      if (!MAIL_MESSAGE_QUERY_FIELDS.has(field)) return refuseField(field);
       if (field === 'model') {
         if (operator !== '=' || value !== MAIL_MESSAGE_MODEL) return refuseDomain(PIN_REASON);
         pinnedModel = true;
@@ -454,8 +463,6 @@ function checkMailMessageRequest(args: OdooExecuteArgs): OdooCoreError | undefin
         pinnedRecord = true;
       } else if (field === 'message_type') {
         if (operator !== '=' || value !== NOTE_MESSAGE_TYPE) return refuseDomain(NOTES_ONLY_REASON);
-      } else if (field === 'subtype_id') {
-        return refuseDomain(NOTES_ONLY_REASON);
       }
     }
     if (!pinnedModel || !pinnedRecord) return refuseDomain(PIN_REASON);
@@ -470,7 +477,7 @@ function checkMailMessageRequest(args: OdooExecuteArgs): OdooCoreError | undefin
       }
     }
   }
-  const orderField = refusedOrderField(args, MAIL_MESSAGE_ALLOWED_FIELDS, { dotted: false });
+  const orderField = refusedOrderField(args, MAIL_MESSAGE_QUERY_FIELDS, { dotted: false });
   return orderField === undefined ? undefined : refuseField(orderField);
 }
 

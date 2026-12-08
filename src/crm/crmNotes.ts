@@ -47,6 +47,21 @@ export const MAIL_MESSAGE_ALLOWED_FIELDS: ReadonlySet<string> = new Set([
   'res_id',
 ]);
 
+/**
+ * The only `mail.message` fields a domain or `order` may name. Narrower than
+ * {@link MAIL_MESSAGE_ALLOWED_FIELDS}: a filter or sort on a content or author
+ * field answers questions about it without reading it (`body ilike …` or
+ * `author_id ilike …` over `search_count`), past the privacy shield, which
+ * only sees results.
+ */
+export const MAIL_MESSAGE_QUERY_FIELDS: ReadonlySet<string> = new Set([
+  'id',
+  'date',
+  'model',
+  'res_id',
+  'message_type',
+]);
+
 /** Fields read in addition, to check each row (stripped unless asked for). */
 const CHECK_FIELDS = ['model', 'message_type', 'subtype_id'] as const;
 
