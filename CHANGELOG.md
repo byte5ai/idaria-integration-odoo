@@ -36,6 +36,23 @@ Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 04
 - `ODOO_INSECURE_TLS` is gone from `OdooClientConfig` (`src/kernel-types.ts`); the kernel no longer has that setting, and `OdooClient.fromConfig` no longer reads it.
 - `compat.core` stays `>=1.121.0 <2.0`: plugin-api 1.121.0 (kernel v0.276.0) contains the TLS trust grant and the manifest budget (plugin-api 1.119.0).
 
+### TLS trust per host and a declared request budget (#16)
+
+- **`odoo_insecure_tls` help text** now points to the kernel's per-plugin TLS trust (ADR 0395, byte5ai/idaria#2381): for an Odoo with a private CA or a self-signed certificate the operator opens the plugin in the operator UI, section "TLS trust", chooses the Odoo host and adds the CA certificate (PEM). Verification stays on; `NODE_EXTRA_CA_CERTS` for the whole kernel is no longer needed. The activation warning says the same. The field still has no effect and is **removed in the release after next**, so a stored value does not trip anything during the update.
+- **Request budget declared:** `permissions.network.rate_limit_per_minute: 120` (kernel default without a declaration 60, cap 600). One budget covers every Odoo, OpenRegister and NorthData request. Derivation:
+
+  | Share / min | Consumer | Basis |
+  |---|---|---|
+  | 40 | entity sync | paced client, `ENTITY_SYNC_REQUESTS_PER_MINUTE` (unchanged); a full run is ~60 `search_read` pages (5 000 partners / 100 + five small models) |
+  | 30 | `odoo.schema` seeding | one `fields_get` per whitelisted model (23 today, ~30 with the CRM scope) plus `authenticate`, once per activation, cached afterwards |
+  | 30 | CRM turns (planned 0.9.0 scope) | ~3 concurrent turns x ~10 requests (lead/partner reads, stage/tag lookups, `create` + `message_post`) |
+  | 20 | headroom | accounting/HR turns, `enrich_company` (OpenRegister/NorthData keep their own 2 rps limits) |
+
+  A request past the budget still waits and retries (5/10/20/30 s) instead of failing.
+- **Each outbound host once:** the literal `api.openregister.de` and `www.northdata.com` entries are gone. The kernel seeds a setup field's default into the install config, so `$config.openregister_base_url` / `$config.northdata_base_url` already resolve to those hosts and `declared.network_hosts` (grants view, TLS trust host picker) listed each twice. An install whose config has no value for these fields at all (not reachable through install or configure) would have `enrich_company` refused; saving the plugin settings once fixes it.
+- `ODOO_INSECURE_TLS` is gone from `OdooClientConfig` (`src/kernel-types.ts`); the kernel no longer has that setting, and `OdooClient.fromConfig` no longer reads it.
+- `compat.core` stays `>=1.121.0 <2.0`: plugin-api 1.121.0 (kernel v0.276.0) contains the TLS trust grant and the manifest budget (plugin-api 1.119.0). No version bump here; it ships with 0.9.0.
+
 ### Build against the SDK packages from npm (ADR 0405)
 
 - `@idaria/plugin-api` is an exact devDependency from npm (`1.121.0`); the `file:../odoo-bot/...` links and the `tsconfig` `paths` into a core checkout are gone, so the repo builds, tests and packs on its own.
