@@ -75,6 +75,22 @@ setup:
       > Optional: the company-enrichment providers (OpenRegister / NorthData) are
       > off by default — enable and key them only if you need commercial-register
       > lookups.
+
+      **Accounting scope.** Payroll accounts and journals, timesheet lines,
+      payments to and from employees and private employee contacts are not
+      part of the accounting scope; set the payroll account and journal codes
+      below. On Odoo 16 and older the technical user needs read rights on
+      employees (HR officer); on every version accounting reads are refused,
+      with a notice on the plugin page, while employees' work contacts are not
+      readable, or while the HR app can be told neither from the employee
+      schema nor from the list of models. On Odoo 17 and later the private address belongs to the
+      employee, and employees are recognised by their work contact and user. A
+      contact that served as an employee's private address before an upgrade
+      to Odoo 17 is not recognised: first clear its address, phone and e-mail
+      (merging fills empty fields of the target with them), then, as an
+      administrator, merge it into the employee's work contact (Contacts →
+      list view → select both → Action → Merge). Its journal items then name
+      the work contact, and payments to it are left out.
     de: |
       ## Odoo-Verbindung einrichten
 
@@ -99,6 +115,25 @@ setup:
       > Optional: die Handelsregister-Enrichment-Provider (OpenRegister /
       > NorthData) sind standardmäßig aus — nur aktivieren und keyen, wenn du
       > Handelsregister-Lookups brauchst.
+
+      **Buchhaltungsumfang.** Lohnkonten und -journale, Stundenzettel-Zeilen,
+      Zahlungen an und von Mitarbeitern und private Mitarbeiterkontakte gehören
+      nicht zum Buchhaltungsumfang; trag unten die Codes der Lohnkonten und
+      -journale ein. Bis Odoo 16 braucht der Technical-User Leserechte auf
+      Mitarbeiter (HR-Sachbearbeitung); in jeder Version werden
+      Buchhaltungsabfragen abgelehnt, mit Hinweis auf der Plugin-Seite, solange
+      die Arbeitskontakte der Mitarbeiter nicht lesbar sind oder sich weder am
+      Mitarbeiter-Schema noch an der Modellliste erkennen lässt, ob die HR-App
+      installiert ist. Ab Odoo 17 gehört
+      die Privatadresse zum Mitarbeiter, und Mitarbeiter werden an ihrem
+      Arbeitskontakt und Benutzer erkannt. Ein Kontakt, der vor einem Upgrade
+      auf Odoo 17 als Privatadresse eines Mitarbeiters diente, wird nicht
+      erkannt: leere zuerst seine Adresse, Telefon und E-Mail (das
+      Zusammenführen füllt leere Felder des Ziels damit), führe ihn dann als
+      Administrator mit dem Arbeitskontakt des Mitarbeiters zusammen (Kontakte
+      → Listenansicht → beide auswählen → Aktion → Zusammenführen). Seine
+      Buchungszeilen nennen danach den Arbeitskontakt, und Zahlungen an ihn
+      fallen heraus.
   fields:
     - key: "odoo_url"
       type: "url"

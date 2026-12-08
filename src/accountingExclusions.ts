@@ -132,6 +132,14 @@ export function parsePayrollSettings(raw: { readonly accounts: unknown; readonly
   };
 }
 
+/** The setup notice while the technical user cannot read employees' work contacts. */
+export const HR_RIGHTS_NOTICE: PluginActionStatus = {
+  state: 'needs_action',
+  title: 'Leserechte fehlen',
+  detail:
+    'Der Technical-User der Odoo-Verbindung kann die Mitarbeiter bzw. ihre Arbeitskontakte nicht lesen oder nicht feststellen, ob die HR-App installiert ist; Buchhaltungsabfragen werden abgelehnt. Gib ihm Leserechte auf Mitarbeiter (HR-Sachbearbeitung) oder Lesezugriff auf Modelle.',
+};
+
 /** Configured payroll codes that match no account or journal in Odoo. */
 export interface UnmatchedPayrollCodes {
   readonly accounts: boolean;
@@ -238,8 +246,14 @@ interface Structure {
   readonly privatePartners: boolean;
   /** Whether the HR app is installed (`hr.employee` exists). */
   readonly employees: boolean;
+  /** Whether an employee names its work contact (`work_contact_id`, Odoo 17+). */
+  readonly workContactField: boolean;
+  /** Bank and cash journals: where payments to and from employees are booked. */
+  readonly moneyJournals: readonly number[];
   /** The analytic line's field for its journal item, from the schema. */
   readonly analyticItemField: string | undefined;
+  /** Whether analytic lines name an employee (timesheets installed). */
+  readonly analyticEmployee: boolean;
 }
 
 export interface AccountingExclusionsOptions {
@@ -250,6 +264,8 @@ export interface AccountingExclusionsOptions {
   readonly log?: (message: string) => void;
   /** Called after each lookup of accounts and journals with configured codes that matched nothing. */
   readonly onUnmatched?: (unmatched: UnmatchedPayrollCodes) => void;
+  /** Called after each lookup of the structure: whether the technical user lacks HR read rights. */
+  readonly onHrRights?: (missing: boolean) => void;
 }
 
 export class AccountingExclusions implements AccountingFilter {
@@ -258,6 +274,7 @@ export class AccountingExclusions implements AccountingFilter {
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private readonly onUnmatched: ((unmatched: UnmatchedPayrollCodes) => void) | undefined;
+  private readonly onHrRights: ((missing: boolean) => void) | undefined;
   private structure: { readonly at: number; readonly value: Promise<Structure> } | undefined;
   private readonly inflight = new Map<string, Promise<readonly number[]>>();
 
@@ -267,11 +284,12 @@ export class AccountingExclusions implements AccountingFilter {
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? (() => undefined);
     this.onUnmatched = opts.onUnmatched;
+    this.onHrRights = opts.onHrRights;
   }
 
   async pinsFor(model: string): Promise<readonly PinTerm[] | undefined> {
     if (!EXCLUDING_MODELS.has(model)) return undefined;
-    const { accounts, journals, analyticItemField } = await this.currentStructure();
+    const { accounts, journals, analyticItemField, analyticEmployee } = await this.currentStructure();
     const terms: PinTerm[] = [];
     const notIn = (field: string, ids: readonly number[]): void => {
       if (ids.length > 0) terms.push([field, 'not in', [...ids]]);
@@ -308,6 +326,9 @@ export class AccountingExclusions implements AccountingFilter {
         notIn('partner_id', await this.privatePartners());
         break;
       case 'account.analytic.line': {
+        // Timesheet lines name an employee and carry their cost: HR data,
+        // read through the HR plugin only.
+        if (analyticEmployee) terms.push(['employee_id', '=', false]);
         notIn('general_account_id', accounts);
         notIn('partner_id', await this.privatePartners());
         // An analytic line of a journal item in a payroll entry, whatever its
@@ -345,26 +366,42 @@ export class AccountingExclusions implements AccountingFilter {
   }
 
   private async loadStructure(): Promise<Structure> {
-    const [accounts, journals, major, analyticItemField] = await Promise.all([
+    const [accounts, journals, major, analytic] = await Promise.all([
       this.payrollAccounts(),
       this.payrollJournals(),
       this.client.version().then(odooMajorVersion),
-      this.analyticItemField(),
+      this.analyticSchema(),
     ]);
     this.onUnmatched?.({ accounts: accounts.unmatched, journals: journals.unmatched });
     // An unknown version is treated as an old one: more is left out, not less.
     const privatePartners = major === undefined || major <= 16;
+    const employeeFields = await this.employeeSchema();
+    const employees = employeeFields !== undefined;
+    const workContactField = this.workContactField(employeeFields, major);
+    this.onHrRights?.(false);
     return {
       accounts: accounts.ids,
       journals: journals.ids,
       privatePartners,
-      employees: privatePartners && (await this.modelExists('hr.employee')),
-      analyticItemField,
+      employees,
+      workContactField,
+      moneyJournals: idsOf(await this.client.execute({
+        model: 'account.journal',
+        method: 'search',
+        positionalArgs: [[['type', 'in', ['bank', 'cash']]]],
+        kwargs: { ...ALL_RECORDS },
+      })),
+      analyticItemField: analytic.itemField,
+      analyticEmployee: analytic.employee,
     };
   }
 
-  /** `move_line_id` (Odoo 16+) or `move_id` (15): the analytic line's many2one to its journal item. */
-  private async analyticItemField(): Promise<string | undefined> {
+  /**
+   * From the analytic line's schema: its many2one to the journal item
+   * (`move_line_id` on Odoo 16+, `move_id` on 15) and whether it names an
+   * employee (`employee_id`, timesheets).
+   */
+  private async analyticSchema(): Promise<{ readonly itemField: string | undefined; readonly employee: boolean }> {
     const fields = await this.client.execute({
       model: 'account.analytic.line',
       method: 'fields_get',
@@ -372,9 +409,58 @@ export class AccountingExclusions implements AccountingFilter {
       kwargs: { attributes: ['type', 'relation'] },
     });
     if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) throw new Error('unexpected Odoo answer');
-    for (const name of ['move_line_id', 'move_id']) {
-      const definition = (fields as Record<string, unknown>)[name] as { relation?: unknown } | undefined;
-      if (definition?.relation === 'account.move.line') return name;
+    const relationOf = (name: string): unknown => ((fields as Record<string, unknown>)[name] as { relation?: unknown } | undefined)?.relation;
+    const itemField = ['move_line_id', 'move_id'].find((name) => relationOf(name) === 'account.move.line');
+    return { itemField, employee: relationOf('employee_id') === 'hr.employee' };
+  }
+
+  /**
+   * Whether employees name their work contact. From Odoo 17 on every
+   * employee has one, a user or not, and payments to employees are booked on
+   * it: when the schema does not show the field (a technical user without HR
+   * read rights sees the public employee), those payments could not be
+   * recognised, so the filter refuses (an unknown version counts as 17+).
+   */
+  private workContactField(employeeFields: Record<string, unknown> | undefined, major: number | undefined): boolean {
+    if (employeeFields === undefined) return false;
+    const present = (employeeFields['work_contact_id'] as { relation?: unknown } | undefined)?.relation === 'res.partner';
+    if (!present && (major === undefined || major >= 17)) {
+      this.onHrRights?.(true);
+      throw new Error("employees' work contacts are not readable (the technical user needs HR read rights)");
+    }
+    return present;
+  }
+
+  /**
+   * The schema of `hr.employee` when the HR app is installed, `undefined`
+   * when it is not. `fields_get` answers for any user; when it fails (no such
+   * model, or no access), `ir.model` decides. When both fail, whether
+   * employees exist cannot be told, so the filter refuses.
+   */
+  private async employeeSchema(): Promise<Record<string, unknown> | undefined> {
+    try {
+      const fields = await this.client.execute({
+        model: 'hr.employee',
+        method: 'fields_get',
+        positionalArgs: [],
+        kwargs: { attributes: ['type', 'relation'] },
+      });
+      if (typeof fields === 'object' && fields !== null && !Array.isArray(fields) && Object.keys(fields).length > 0) {
+        return fields as Record<string, unknown>;
+      }
+    } catch {
+      // Cross-checked below.
+    }
+    let installed: boolean;
+    try {
+      installed = await this.modelExists('hr.employee');
+    } catch (err) {
+      this.onHrRights?.(true);
+      throw new Error(`whether the HR app is installed cannot be read (the technical user needs read access to models or HR read rights): ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`);
+    }
+    if (installed) {
+      this.onHrRights?.(true);
+      throw new Error("employees exist but their schema is not readable (the technical user needs HR read rights)");
     }
     return undefined;
   }
@@ -454,15 +540,60 @@ export class AccountingExclusions implements AccountingFilter {
   /** Journal entries in a payroll journal or with a line on a payroll account. */
   private payrollMoves(): Promise<readonly number[]> {
     return this.shared('moves', async () => {
-      const { accounts, journals } = await this.currentStructure();
-      const terms: DomainTerm[] = [];
-      if (journals.length > 0) terms.push(['journal_id', 'in', [...journals]]);
-      if (accounts.length > 0) terms.push(['line_ids.account_id', 'in', [...accounts]]);
-      if (terms.length === 0) return [];
-      return idsOf(
-        await this.client.execute({ model: 'account.move', method: 'search', positionalArgs: [anyOf(terms)], kwargs: {} }),
-      );
+      const structure = await this.currentStructure();
+      const { accounts, journals, moneyJournals } = structure;
+      // Each entry is one domain expression; they are joined by `|`.
+      const expressions: unknown[][] = [];
+      if (journals.length > 0) expressions.push([['journal_id', 'in', [...journals]]]);
+      if (accounts.length > 0) expressions.push([['line_ids.account_id', 'in', [...accounts]]]);
+      // Payments to and from employees (net pay, reimbursements): entries in
+      // a bank or cash journal that name an employee's work contact.
+      const contacts = await this.employeeContacts(structure);
+      if (contacts.length > 0 && moneyJournals.length > 0) {
+        expressions.push([
+          '&',
+          ['journal_id', 'in', [...moneyJournals]],
+          '|',
+          ['partner_id', 'in', [...contacts]],
+          ['line_ids.partner_id', 'in', [...contacts]],
+        ]);
+      }
+      if (expressions.length === 0) return [];
+      const domain = [...expressions.slice(1).map(() => '|'), ...expressions.flat()];
+      return idsOf(await this.client.execute({ model: 'account.move', method: 'search', positionalArgs: [domain], kwargs: {} }));
     });
+  }
+
+  /**
+   * The partners that stand for employees: their work contacts (Odoo 17+)
+   * and the partners of their users. Archived employees count as well.
+   */
+  private async employeeContacts(structure: Structure): Promise<readonly number[]> {
+    if (!structure.employees) return [];
+    // Through the employees themselves (`user_id`, `work_contact_id`), which
+    // Odoo also answers for a user without HR rights (from the public
+    // employee), then the users' partners: no search across employee records.
+    const fields = ['user_id', ...(structure.workContactField ? ['work_contact_id'] : [])];
+    const ids = new Set<number>();
+    const users = new Set<number>();
+    const firstId = (value: unknown): number | undefined =>
+      Array.isArray(value) && typeof value[0] === 'number' ? value[0] : undefined;
+    for (const row of await this.search('hr.employee', [], fields)) {
+      const contact = firstId(row['work_contact_id']);
+      if (contact !== undefined) ids.add(contact);
+      const user = firstId(row['user_id']);
+      if (user !== undefined) users.add(user);
+    }
+    if (users.size > 0) {
+      const rows = rowsOf(
+        await this.client.execute({ model: 'res.users', method: 'read', positionalArgs: [[...users], ['partner_id']], kwargs: {} }),
+      );
+      for (const row of rows) {
+        const partner = firstId(row['partner_id']);
+        if (partner !== undefined) ids.add(partner);
+      }
+    }
+    return [...ids].sort((a, b) => a - b);
   }
 
   /** Odoo 16 and older: private contacts, and employee home addresses that serve as nothing else. */

@@ -79,6 +79,7 @@ export {
   odooMajorVersion,
   parsePayrollSettings,
   payrollSetupNotice,
+  HR_RIGHTS_NOTICE,
 } from './accountingExclusions.js';
 export type { AccountingFilter, DomainTerm, PayrollSettings, PinTerm } from './accountingExclusions.js';
 
