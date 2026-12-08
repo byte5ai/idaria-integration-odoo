@@ -135,9 +135,9 @@ export function parsePayrollSettings(raw: { readonly accounts: unknown; readonly
 /** The setup notice while the technical user cannot read employees' work contacts. */
 export const HR_RIGHTS_NOTICE: PluginActionStatus = {
   state: 'needs_action',
-  title: 'HR-Leserechte fehlen',
+  title: 'Leserechte fehlen',
   detail:
-    'Der Technical-User der Odoo-Verbindung kann die Arbeitskontakte der Mitarbeiter nicht lesen; Buchhaltungsabfragen werden abgelehnt. Gib ihm Leserechte auf Mitarbeiter (HR-Sachbearbeitung).',
+    'Der Technical-User der Odoo-Verbindung kann die Mitarbeiter bzw. ihre Arbeitskontakte nicht lesen oder nicht feststellen, ob die HR-App installiert ist; Buchhaltungsabfragen werden abgelehnt. Gib ihm Leserechte auf Mitarbeiter (HR-Sachbearbeitung) oder Lesezugriff auf Modelle.',
 };
 
 /** Configured payroll codes that match no account or journal in Odoo. */
@@ -375,13 +375,16 @@ export class AccountingExclusions implements AccountingFilter {
     this.onUnmatched?.({ accounts: accounts.unmatched, journals: journals.unmatched });
     // An unknown version is treated as an old one: more is left out, not less.
     const privatePartners = major === undefined || major <= 16;
-    const employees = await this.modelExists('hr.employee');
+    const employeeFields = await this.employeeSchema();
+    const employees = employeeFields !== undefined;
+    const workContactField = this.workContactField(employeeFields, major);
+    this.onHrRights?.(false);
     return {
       accounts: accounts.ids,
       journals: journals.ids,
       privatePartners,
       employees,
-      workContactField: await this.workContactField(employees, major),
+      workContactField,
       moneyJournals: idsOf(await this.client.execute({
         model: 'account.journal',
         method: 'search',
@@ -418,20 +421,48 @@ export class AccountingExclusions implements AccountingFilter {
    * read rights sees the public employee), those payments could not be
    * recognised, so the filter refuses (an unknown version counts as 17+).
    */
-  private async workContactField(employees: boolean, major: number | undefined): Promise<boolean> {
-    if (!employees) return false;
-    const present = await this.hasField('hr.employee', 'work_contact_id', 'res.partner');
-    const missing = !present && (major === undefined || major >= 17);
-    this.onHrRights?.(missing);
-    if (missing) throw new Error("employees' work contacts are not readable (the technical user needs HR read rights)");
+  private workContactField(employeeFields: Record<string, unknown> | undefined, major: number | undefined): boolean {
+    if (employeeFields === undefined) return false;
+    const present = (employeeFields['work_contact_id'] as { relation?: unknown } | undefined)?.relation === 'res.partner';
+    if (!present && (major === undefined || major >= 17)) {
+      this.onHrRights?.(true);
+      throw new Error("employees' work contacts are not readable (the technical user needs HR read rights)");
+    }
     return present;
   }
 
-  /** Whether `model` has `field`, a many2one to `relation`, from the schema. */
-  private async hasField(model: string, field: string, relation: string): Promise<boolean> {
-    const fields = await this.client.execute({ model, method: 'fields_get', positionalArgs: [], kwargs: { attributes: ['type', 'relation'] } });
-    if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) throw new Error('unexpected Odoo answer');
-    return ((fields as Record<string, unknown>)[field] as { relation?: unknown } | undefined)?.relation === relation;
+  /**
+   * The schema of `hr.employee` when the HR app is installed, `undefined`
+   * when it is not. `fields_get` answers for any user; when it fails (no such
+   * model, or no access), `ir.model` decides. When both fail, whether
+   * employees exist cannot be told, so the filter refuses.
+   */
+  private async employeeSchema(): Promise<Record<string, unknown> | undefined> {
+    try {
+      const fields = await this.client.execute({
+        model: 'hr.employee',
+        method: 'fields_get',
+        positionalArgs: [],
+        kwargs: { attributes: ['type', 'relation'] },
+      });
+      if (typeof fields === 'object' && fields !== null && !Array.isArray(fields) && Object.keys(fields).length > 0) {
+        return fields as Record<string, unknown>;
+      }
+    } catch {
+      // Cross-checked below.
+    }
+    let installed: boolean;
+    try {
+      installed = await this.modelExists('hr.employee');
+    } catch (err) {
+      this.onHrRights?.(true);
+      throw new Error(`whether the HR app is installed cannot be read (the technical user needs read access to models or HR read rights): ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`);
+    }
+    if (installed) {
+      this.onHrRights?.(true);
+      throw new Error("employees exist but their schema is not readable (the technical user needs HR read rights)");
+    }
+    return undefined;
   }
 
   /** Whether `model` is installed, from `ir.model`: no guessing from an error text. */

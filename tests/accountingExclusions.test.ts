@@ -74,12 +74,16 @@ function odooAnswers(opts: {
   userPartners?: number[];
   /** The technical user sees no `work_contact_id` (no HR read rights). */
   noWorkContactField?: boolean;
+  /** `fields_get` on `hr.employee` fails (no such model, or no access). */
+  employeeSchemaFails?: boolean;
 } = {}) {
   return (req: Sent): unknown => {
     const domain = JSON.stringify(req.positionalArgs[0] ?? []);
     if (req.model === 'account.journal' && req.method === 'search') return opts.moneyJournals ?? [];
     if (req.model === 'hr.employee' && req.method === 'fields_get') {
-      return opts.noWorkContactField ? {} : { work_contact_id: { type: 'many2one', relation: 'res.partner' } };
+      // As Odoo: a model that is not installed has no schema.
+      if (opts.employeeSchemaFails === true || opts.hrInstalled === 0) throw new Error("Odoo JSON-RPC error: Object hr.employee doesn't exist");
+      return opts.noWorkContactField ? { name: { type: 'char' } } : { name: { type: 'char' }, work_contact_id: { type: 'many2one', relation: 'res.partner' } };
     }
     const fields = (req.kwargs['fields'] as string[] | undefined) ?? [];
     if (req.model === 'hr.employee' && fields.includes('user_id')) {
@@ -232,21 +236,21 @@ describe('the accounting filter', () => {
     const missing = fakeOdoo(odooAnswers({ hrInstalled: 0, homes: new Error("Odoo JSON-RPC error: Object hr.employee doesn't exist") }), '16.0');
     const filter = new AccountingExclusions({ client: missing.client, settings: parsePayrollSettings({ accounts: '4120', journals: 'LOHN' }) });
     assert.deepEqual(await filter.pinsFor('res.partner'), [['id', 'not in', [50]]]);
-    assert.equal(missing.sent.some((s) => s.model === 'hr.employee'), false);
+    assert.equal(missing.sent.some((s) => s.model === 'hr.employee' && s.method !== 'fields_get'), false);
     assert.deepEqual(missing.sent.find((s) => s.model === 'ir.model')?.positionalArgs, [[['model', '=', 'hr.employee']]]);
   });
 
   it('Odoo 16: any failing lookup refuses and is logged without data', async () => {
     for (const answers of [
       odooAnswers({ homes: new Error("Odoo JSON-RPC error: You are not allowed to access 'Employee' (hr.employee) records.") }),
-      odooAnswers({ hrInstalled: new Error('Odoo JSON-RPC error: access denied') }),
+      odooAnswers({ employeeSchemaFails: true, hrInstalled: new Error("Odoo JSON-RPC error: You are not allowed to access 'Models' (ir.model) records.") }),
     ]) {
       const logged: string[] = [];
       const { client } = fakeOdoo(answers, '16.0');
       const filter = new AccountingExclusions({ client, settings: parsePayrollSettings({ accounts: '4120', journals: 'LOHN' }), log: (m) => void logged.push(m) });
       await assert.rejects(filter.pinsFor('res.partner'));
       assert.equal(logged.length > 0, true);
-      assert.match(logged[0] ?? '', /^\[odoo\] accounting filter: lookup of .* failed \(Error: Odoo JSON-RPC error/);
+      assert.match(logged[0] ?? '', /^\[odoo\] accounting filter: lookup of .* failed \(Error: /);
     }
   });
 
@@ -336,13 +340,34 @@ describe('the accounting filter', () => {
     assert.equal(sent.some((s) => s.model === 'res.partner' && JSON.stringify(s.positionalArgs).includes('employee_ids')), false);
   });
 
+  it('tells the HR app by the employee schema first: no ir.model needed when it answers', async () => {
+    const settings = parsePayrollSettings({ accounts: '4120', journals: 'LOHN' });
+    const noModels = new Error("Odoo JSON-RPC error: You are not allowed to access 'Models' (ir.model) records.");
+    const reported: boolean[] = [];
+    // A billing user without access to ir.model, HR app installed (17): the filter runs.
+    const withHr = fakeOdoo(odooAnswers({ hrInstalled: noModels, moneyJournals: [20], workContacts: [60] }));
+    const runs = new AccountingExclusions({ client: withHr.client, settings, onHrRights: (m) => void reported.push(m) });
+    assert.deepEqual((await runs.pinsFor('account.payment'))?.[0], ['move_id', 'not in', [100, 101]]);
+    assert.equal(withHr.sent.some((s) => s.model === 'ir.model'), false);
+    assert.deepEqual(reported, [false]);
+    // No HR app and no access to ir.model: whether employees exist cannot be told.
+    const refused: boolean[] = [];
+    const neither = fakeOdoo(odooAnswers({ employeeSchemaFails: true, hrInstalled: noModels }));
+    await assert.rejects(new AccountingExclusions({ client: neither.client, settings, onHrRights: (m) => void refused.push(m) }).pinsFor('account.move'));
+    assert.deepEqual(refused, [true]);
+    // No HR app, ir.model readable: the filter runs without employees.
+    const noHr = fakeOdoo(odooAnswers({ hrInstalled: 0, moneyJournals: [20], workContacts: [60] }));
+    await new AccountingExclusions({ client: noHr.client, settings }).pinsFor('account.move');
+    assert.equal(noHr.sent.some((s) => s.model === 'hr.employee' && s.method === 'search_read'), false);
+  });
+
   it('without the HR app there are no employee contacts to leave out', async () => {
     const settings = parsePayrollSettings({ accounts: '4120', journals: 'LOHN' });
     const { client, sent } = fakeOdoo(odooAnswers({ hrInstalled: 0, moneyJournals: [20], workContacts: [60], userPartners: [61] }));
     await new AccountingExclusions({ client, settings }).pinsFor('account.move');
     const moves = sent.find((s) => s.model === 'account.move' && s.method === 'search');
     assert.doesNotMatch(JSON.stringify(moves?.positionalArgs), /partner_id/);
-    assert.equal(sent.some((s) => s.model === 'hr.employee'), false);
+    assert.equal(sent.some((s) => s.model === 'hr.employee' && s.method !== 'fields_get'), false);
   });
 
   it('leaves timesheet lines (analytic lines with an employee) out when timesheets are installed', async () => {

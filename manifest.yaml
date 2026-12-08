@@ -82,7 +82,8 @@ setup:
       below. On Odoo 16 and older the technical user needs read rights on
       employees (HR officer); on every version accounting reads are refused,
       with a notice on the plugin page, while employees' work contacts are not
-      readable. On Odoo 17 and later the private address belongs to the
+      readable, or while the HR app can be told neither from the employee
+      schema nor from the list of models. On Odoo 17 and later the private address belongs to the
       employee, and employees are recognised by their work contact and user. A
       contact that served as an employee's private address before an upgrade
       to Odoo 17 is not recognised: first clear its address, phone and e-mail
@@ -121,7 +122,9 @@ setup:
       -journale ein. Bis Odoo 16 braucht der Technical-User Leserechte auf
       Mitarbeiter (HR-Sachbearbeitung); in jeder Version werden
       Buchhaltungsabfragen abgelehnt, mit Hinweis auf der Plugin-Seite, solange
-      die Arbeitskontakte der Mitarbeiter nicht lesbar sind. Ab Odoo 17 gehört
+      die Arbeitskontakte der Mitarbeiter nicht lesbar sind oder sich weder am
+      Mitarbeiter-Schema noch an der Modellliste erkennen lässt, ob die HR-App
+      installiert ist. Ab Odoo 17 gehört
       die Privatadresse zum Mitarbeiter, und Mitarbeiter werden an ihrem
       Arbeitskontakt und Benutzer erkannt. Ein Kontakt, der vor einem Upgrade
       auf Odoo 17 als Privatadresse eines Mitarbeiters diente, wird nicht
