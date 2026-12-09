@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { buildOdooAgentToolkit } from '@idaria/integration-odoo';
+import { buildOdooAgentToolkit, OdooEntitySync } from '@idaria/integration-odoo';
 
 // `query_graph` is a local copy of the kernel's `createGraphLookupTool`
 // (`@idaria/verifier`, ADR 0405). These tests pin the behaviour the copy has
@@ -74,14 +74,14 @@ describe('query_graph (graph lookup tool)', () => {
 
   it('reads an allowed model with the default limit and drops bookkeeping keys', async () => {
     const { calls, graph } = fakeGraph([
-      { system: 'odoo', model: 'hr.department', id: 3, displayName: 'Eng', manager: 'Anna', empty: '', none: null },
+      { system: 'odoo', model: 'hr.department', id: 3, displayName: 'Eng', managerName: 'Anna', empty: '', none: null },
     ]);
     const out = await lookupTool('hr', graph).handle({ model: 'hr.department', name_contains: 'En' });
     assert.deepEqual(calls, [{ model: 'hr.department', nameContains: 'En', limit: 25 }]);
     assert.deepEqual(JSON.parse(out), {
       model: 'hr.department',
       count: 1,
-      entities: [{ id: 3, displayName: 'Eng', manager: 'Anna' }],
+      entities: [{ id: 3, displayName: 'Eng', managerName: 'Anna' }],
     });
   });
 
@@ -109,6 +109,84 @@ describe('query_graph (graph lookup tool)', () => {
     assert.ok(!declared.includes('entities[].displayName:PERSON'));
     // Every declaration names one column of the record array (privacy-guard v4).
     for (const field of tool.piiFields ?? []) assert.match(field.path, /^(people|entities)\[\]\.[A-Za-z]+$/);
+  });
+
+  it('keeps an undeclared prop out of its own column: one declared object column, fail closed (#23)', async () => {
+    const { graph } = fakeGraph([
+      { system: 'odoo', model: 'hr.employee', id: 9, displayName: 'Erika Beispiel', jobTitle: 'Dev', mobile: '+49 170 0000000', privateNote: 'x' },
+      { system: 'odoo', model: 'hr.employee', id: 10, displayName: 'Max Muster', workEmail: 'max@example.test' },
+    ]);
+    const tool = lookupTool('hr', graph);
+    const out = JSON.parse(await tool.handle({ model: 'hr.employee' })) as { people: Array<Record<string, unknown>> };
+    assert.deepEqual(out.people, [
+      { id: 9, displayName: 'Erika Beispiel', jobTitle: 'Dev', otherFields: { mobile: '+49 170 0000000', privateNote: 'x' } },
+      { id: 10, displayName: 'Max Muster', workEmail: 'max@example.test' },
+    ]);
+    // No column of the answer carries an undeclared prop on its own: every
+    // column is a listed one or `otherFields`, which is declared.
+    const declared = new Set((tool.piiFields ?? []).map((f) => f.path));
+    assert.ok(declared.has('people[].otherFields'));
+    assert.ok(declared.has('entities[].otherFields'));
+    for (const row of out.people) {
+      assert.equal(row['mobile'], undefined);
+      assert.equal(row['privateNote'], undefined);
+    }
+  });
+
+  it('an undeclared prop on a non-person model is folded the same way (#23)', async () => {
+    const { graph } = fakeGraph([
+      { system: 'odoo', model: 'account.journal', id: 4, displayName: 'Bank', code: 'BNK1', contactPerson: 'Erika Beispiel' },
+    ]);
+    const out = JSON.parse(await lookupTool('accounting', graph).handle({ model: 'account.journal' })) as { entities: unknown[] };
+    assert.deepEqual(out.entities, [
+      { id: 4, displayName: 'Bank', code: 'BNK1', otherFields: { contactPerson: 'Erika Beispiel' } },
+    ]);
+  });
+
+  it('every field the entity sync writes is a column of its own, none lands in otherFields (#23 drift guard)', async () => {
+    // A full Odoo row per synced model, every field the sync reads set.
+    const rows: Record<string, Record<string, unknown>> = {
+      'res.partner': { id: 1, name: 'ACME', display_name: 'ACME GmbH', email: 'info@acme.example', vat: 'DE1', customer_rank: 1, supplier_rank: 1, is_company: true },
+      'hr.employee': { id: 2, name: 'Erika Beispiel', work_email: 'e@example.test', work_phone: '+49 30 0', job_title: 'Dev', department_id: [3, 'Eng'] },
+      'hr.department': { id: 3, name: 'Eng', complete_name: 'Eng', manager_id: [2, 'Erika Beispiel'] },
+      'account.journal': { id: 4, name: 'Bank', code: 'BNK1', type: 'bank', currency_id: [1, 'EUR'] },
+      'account.account': { id: 5, code: '1200', name: 'Bank', account_type: 'asset_cash', currency_id: [1, 'EUR'], deprecated: true },
+      'res.currency': { id: 1, name: 'EUR', symbol: '€', rounding: 0.01, decimal_places: 2, active: false },
+    };
+    const ingested: Array<{ model: string; id: unknown; displayName: unknown; extras?: Record<string, unknown> }> = [];
+    const client = {
+      execute: async (req: { model: string; method: string; kwargs?: Record<string, unknown> }) => {
+        const row = rows[req.model];
+        if (req.method !== 'search_read' || !row || (req.kwargs?.['offset'] ?? 0) !== 0) return [];
+        return [row];
+      },
+      version: async () => ({ server_version: '17.0' }),
+    };
+    const sync = new OdooEntitySync({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      odoo: client as any,
+      graph: {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ingestEntities: async (batch: any[]) => {
+          ingested.push(...batch);
+          return { entityIds: batch.map((_, i) => String(i)), inserted: batch.length, updated: 0, skipped: 0 };
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any,
+      log: () => undefined,
+    });
+    await sync.syncAll();
+    assert.deepEqual([...new Set(ingested.map((e) => e.model))].sort(), Object.keys(rows).sort());
+    for (const entity of ingested) {
+      assert.ok(Object.keys(entity.extras ?? {}).length > 0, entity.model);
+      const props = { system: 'odoo', model: entity.model, id: entity.id, displayName: entity.displayName, ...entity.extras };
+      const scope = entity.model === 'hr.employee' ? 'hr' : 'accounting';
+      const out = JSON.parse(await lookupTool(scope, fakeGraph([props]).graph).handle({ model: entity.model })) as Record<string, Array<Record<string, unknown>>>;
+      const row = (out['people'] ?? out['entities'])?.[0];
+      assert.ok(row, entity.model);
+      assert.equal(row['otherFields'], undefined, `${entity.model}: ${JSON.stringify(row['otherFields'])}`);
+      for (const key of Object.keys(entity.extras ?? {})) assert.ok(key in row, `${entity.model}.${key}`);
+    }
   });
 
   it('a synced field cannot overwrite id or displayName', async () => {
