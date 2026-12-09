@@ -8,7 +8,7 @@ Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
 
 - `OdooCrmTool` has the optional `nonPersonalFields`; the four write tools set it (`CRM_NON_PERSONAL_FIELDS`): `feld`, `code`, `message` (both propose tools), `status`, `operation`, `record_model`, `code`, `message` (`odoo_crm_confirm`), `status`, `code`, `message` (`odoo_crm_discard`). Every value of these columns is a constant of the plugin.
 - A proposal changes nothing by itself: the columns stay masked until the operator takes them over on Privacy → Fields. It reaches that page once the plugin that registers the tools (`@idaria/agent-odoo-crm`) passes the list to `ctx.tools.register`, which needs plugin-api 1.127.0 there (kernel v0.289.0), and for each column once a result has shown it masked. Until then nothing changes and typed entries keep working.
-- Not proposed: `wert` of the previews. It also holds the title, the description and the note text, and the shield clears whole columns. An operator who listed `wert` before should review that entry.
+- Not proposed: `wert` of the previews. It also holds the title, the description and the note text, and the shield clears whole columns. An operator who listed `wert` before should remove that entry: title, description and note text appear in `wert` with real names once the kernel has restored the surrogates, and ADR 0429 releases only `odoo_crm_execute:mail.message/body`.
 - `INTEGRATION.md`: `odoo_host` and `database` are no longer listed for `odoo_crm_confirm`; its result has no such columns.
 
 ## 0.9.3

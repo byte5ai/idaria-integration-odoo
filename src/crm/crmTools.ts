@@ -16,7 +16,8 @@
  * cell, so a person's value and an Odoo name (customer, person it is recorded
  * for, duplicate titles, the lead's name) stand in `name`, the one declared
  * column; labels stand in `feld`, plugin-made values in `wert`. Every other
- * value in `wert` is one the model passed in itself (title, revenue, date,
+ * value in `wert` is one the model passed in itself, after the kernel
+ * restored surrogates, so it can hold real names (title, revenue, date,
  * description, note text). `feld` is proposed as not personal (ADR 0430,
  * {@link CRM_NON_PERSONAL_FIELDS}); `wert` is not, because of its free text.
  * A duplicate is one row: id, stage and

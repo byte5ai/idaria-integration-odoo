@@ -171,7 +171,8 @@ person's and Odoo name (customer, the log note or last line naming the person
 it is recorded for, the lead's name, duplicate titles with their customer) and
 is the one declared column (`[].name`, PERSON). `feld` and `wert` hold labels,
 plugin-made values (target, fixed parts, status, next step) and the values the
-model passed in itself (title, revenue, date, description, note text); the
+model passed in itself, after the kernel restored surrogates, so they can hold real
+names (title, revenue, date, description, note text); the
 detectors still check `wert`. A row without a value in a column leaves the key
 out (rendered "—"); an unset value (no customer, no revenue, Odoo's `false`)
 has no row; a revenue of `0` stays.
@@ -234,7 +235,7 @@ an audited take-over, remove them, let the tools return the columns masked, let
 the classification run and take the proposal over. Entries for `odoo_host` and `database` of
 `odoo_crm_confirm` and for `status`, `operation`, `odoo_host`, `database`,
 `fixed_*` and `next_step` of the two propose tools match nothing and can be
-removed; review an entry for `wert` against the paragraph above. The note text
+removed. Remove an entry for `wert` set by hand as well: title, description and note text appear in `wert` with real names once the kernel has restored the surrogates, and ADR 0429 releases only `odoo_crm_execute:mail.message/body`. The note text
 `odoo_crm_execute:mail.message/body` is not part of a take-over: it needs the
 explicit release below.
 
