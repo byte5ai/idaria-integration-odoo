@@ -3,7 +3,7 @@ schema_version: "1"
 identity:
   id: "@idaria/integration-odoo"
   name: "Odoo Connector"
-  version: "0.9.3"
+  version: "0.10.0"
   kind: "integration"
   domain: "odoo"
   description: "Gemeinsamer Odoo-JSON-RPC-Layer (read-only) für alle Odoo-Konsumenten + Handelsregister-Enrichment (OpenRegister / NorthData). Publishes kernel-Services 'odoo.client' (OdooClient), 'odoo.cache' (OdooResponseCache), 'odoo.schema' (OdooSchemaService: whitelisted models + fields_get incl. relation), 'odoo.enrich' (CompanyEnrichmentProvider) + per-Scope Agent-Toolkits 'odoo.agentToolkit.{accounting,hr}' (query_graph + odoo_execute) und — nur mit der optionalen zweiten CRM-Verbindung — 'odoo.agentToolkit.crm' (odoo_execute im CRM-Scope + CRM-Schreibweg nach ADR 0421: Vorschau-Entwurf, Bestätigung der fragenden Person, nur crm.lead-Anlage und interne Log-Notiz, Default aus); contributes den native `odoo_version`-Tool und — optional via odoo_generic_read_enabled — die generischen Read-Tools `odoo_query` / `odoo_describe` sowie `enrich_company` via ctx.tools.register."
