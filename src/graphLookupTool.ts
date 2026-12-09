@@ -68,14 +68,6 @@ const GRAPH_LOOKUP_MODELS: Record<OdooScope, ReadonlySet<string>> = {
 const PERSON_MODELS: ReadonlySet<string> = new Set(['res.partner', 'hr.employee']);
 
 /**
- * Privacy-shield declarations of the answer, one column each. `people[]`
- * holds res.partner / hr.employee nodes (entity-sync fields `email`, `vat` /
- * `workEmail`, `workPhone`); `entities[]` holds the rest, where only a
- * department's `managerName` is a person. The value is its own dedup key for
- * scalars; a VAT id is masked with the ORG label (a sole trader's VAT id
- * identifies a person).
- */
-/**
  * The synced props a row carries as columns of their own, per model: the
  * fields `OdooEntitySync` writes, each either declared below or reviewed as
  * not personal (issue #23). Any other prop on a node (one a later sync adds,
@@ -84,6 +76,12 @@ const PERSON_MODELS: ReadonlySet<string> = new Set(['res.partner', 'hr.employee'
  * whatever an operator's `non_personal_fields` entry says. A new prop becomes
  * a column of its own only by being listed here, and declared if it can hold
  * a person.
+ *
+ * Reviewed as not personal on their own (issue #23): partner flags and ranks,
+ * an employee's job title and department, journal, account and currency
+ * fields. A job title or department next to a masked name can narrow down a
+ * person; they stay undeclared so that an operator can release them
+ * (ADR 0091), and are masked by the shield's shape rules until then.
  */
 const GRAPH_LOOKUP_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> = {
   'res.partner': new Set(['email', 'vat', 'isCompany', 'customerRank', 'supplierRank']),
@@ -97,6 +95,15 @@ const GRAPH_LOOKUP_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> = {
 /** The column that holds a node's props outside {@link GRAPH_LOOKUP_COLUMNS}. */
 const UNDECLARED_COLUMN = 'otherFields';
 
+/**
+ * Privacy-shield declarations of the answer, one column each. `people[]`
+ * holds res.partner / hr.employee nodes (entity-sync fields `email`, `vat` /
+ * `workEmail`, `workPhone`); `entities[]` holds the rest, where only a
+ * department's `managerName` is a person. The value is its own dedup key for
+ * scalars; a VAT id is masked with the ORG label (a sole trader's VAT id
+ * identifies a person). `otherFields` (issue #23) holds every prop not
+ * listed in {@link GRAPH_LOOKUP_COLUMNS} and is masked as one column.
+ */
 const GRAPH_LOOKUP_PII_FIELDS: readonly ToolPIIField[] = [
   { path: 'people[].displayName', idPath: 'people[].id', type: 'PERSON' },
   { path: 'people[].email', idPath: 'people[].email', type: 'EMAIL' },

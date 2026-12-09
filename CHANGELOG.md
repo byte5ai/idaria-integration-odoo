@@ -8,11 +8,13 @@ Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
 
 - `odoo_query` registers with `piiFields`: the declarations of `odoo_execute` in the scopes it reads (accounting), under `records[]` (`records[].partner_id[1]`, `records[].email` …). The privacy shield masks these columns whatever an operator's `non_personal_fields` entry says, as for `odoo_execute`.
 - An answer over 40,000 characters keeps its leading records whole and stays valid JSON: `count` is the number returned, `total` the number read, `truncated` is true. It used to be cut as text, so it was no longer JSON and no declaration could apply. `odoo_describe` shortens its field list the same way.
+- Further person fields declared for `odoo_execute` and `odoo_query` in the accounting scope (privacy review): `parent_id`, `partner_shipping_id`, `email_formatted`, `email_normalized`, `phone_sanitized`, `contact_address`, `contact_address_complete`, `commercial_company_name`, `company_name`.
+- A bare `name` stays undeclared: it is a person on `res.partner` and an account or journal label elsewhere. Clear it only with a scoped entry (`odoo_query:account.account/name`); a legacy entry (`odoo_query:name`, `name`) would clear partner names too.
 - Found alongside: the kernel's fast-lane hand-off cuts tool output as text as well (byte5ai/idaria#2704).
 
 ### `query_graph`: undeclared synced fields stay masked (#23)
 
-- Only the fields the entity sync writes are columns of their own, per model, each declared or reviewed as not personal. Any other field on a graph node (one a later sync adds, or another writer puts there) goes into the object column `otherFields`, which is declared: it stays masked and no operator entry clears it. Today's sync writes no such field, so answers do not change.
+- Only the fields the entity sync writes are columns of their own, per model, each declared or reviewed as not personal. Any other field on a graph node (one a later sync adds, or another writer puts there) goes into the object column `otherFields`, which is declared: it stays masked and no operator entry clears it. Today's sync writes no such field, so answers for the nodes it writes do not change.
 
 ## 0.9.1
 

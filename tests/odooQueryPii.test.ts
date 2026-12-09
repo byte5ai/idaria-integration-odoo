@@ -12,6 +12,7 @@ import {
 import { turnContext } from './support/turnContext.js';
 import { NO_ACCOUNTING_FILTER } from './support/accountingFilter.js';
 import { schemaAnswer } from './support/schema.js';
+import { shieldView } from './support/shield.js';
 
 // Issue #22: `odoo_query` declares the person fields of its records from the
 // same source as `odoo_execute`, and a shortened answer stays valid JSON whose
@@ -26,41 +27,6 @@ function stubClient(rows: () => unknown): OdooClient {
     version: async () => ({ server_version: '17.0', server_serie: '17.0' }),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as any;
-}
-
-/**
- * What the privacy shield does with a tool result and its declarations, kept
- * as narrow as the kernel's code (byte5ai/idaria `harness-plugin-privacy-guard`,
- * `v4/datasetStore.ts` `expandEnvelope` and `ENVELOPE_METADATA_KEYS`,
- * `v4/declaredPii.ts` `declaredPiiColumns`): an object with exactly one array
- * of records and only metadata scalars beside it is an envelope, its records
- * are the rows, and a declaration `<items>[].<column>[N]` masks `<column>`.
- * Returns the rows and the masked column names, or undefined for no envelope.
- */
-const SHIELD_METADATA_KEYS = new Set(['model', 'scope', 'count', 'total', 'truncated']);
-function shieldView(
-  json: string,
-  piiFields: ReadonlyArray<{ path: string }>,
-): { rows: Array<Record<string, unknown>>; masked: Set<string> } | undefined {
-  const parsed = JSON.parse(json) as Record<string, unknown>;
-  const recordKeys = Object.keys(parsed).filter(
-    (k) => Array.isArray(parsed[k]) && (parsed[k] as unknown[]).length > 0,
-  );
-  if (recordKeys.length !== 1) return undefined;
-  const itemsKey = recordKeys[0] as string;
-  for (const key of Object.keys(parsed)) {
-    if (key === itemsKey) continue;
-    // A key that is no metadata would become a column of every row.
-    assert.ok(SHIELD_METADATA_KEYS.has(key), `envelope key ${key} is shield metadata`);
-  }
-  const masked = new Set<string>();
-  for (const { path } of piiFields) {
-    const prefix = `${itemsKey}[].`;
-    if (!path.startsWith(prefix)) continue;
-    const column = path.slice(prefix.length).replace(/\[\d+\]$/, '');
-    if (!column.includes('[')) masked.add(column);
-  }
-  return { rows: parsed[itemsKey] as Array<Record<string, unknown>>, masked };
 }
 
 describe('odoo_query piiFields (issue #22)', () => {
@@ -91,14 +57,20 @@ describe('odoo_query piiFields (issue #22)', () => {
       entityRefBus: newBus(),
       accountingFilter: NO_ACCOUNTING_FILTER,
     });
-    const out = await handler({ model: 'account.move', fields: ['name', 'partner_id', 'amount_total'] });
+    const out = await handler({ model: 'res.partner', fields: ['name', 'email', 'parent_id'] });
     const view = shieldView(out, ODOO_QUERY_PII_FIELDS);
     assert.ok(view, 'the shield recognises the envelope');
     assert.equal(view.rows.length, 2);
-    assert.ok(view.masked.has('partner_id'), 'partner_id is declared');
-    assert.ok(view.masked.has('email'), 'email is declared');
-    assert.ok(!view.masked.has('name'));
-    assert.ok(!view.masked.has('amount_total'));
+    // Every person column of the answer is a masked column, the rest is not.
+    const columns = new Set(Object.keys(view.rows[0] ?? {}));
+    for (const column of ['partner_id', 'email']) {
+      assert.ok(columns.has(column), `${column} is a column of the answer`);
+      assert.ok(view.masked.has(column), `${column} is masked`);
+    }
+    for (const column of ['name', 'amount_total']) {
+      assert.ok(columns.has(column), `${column} is a column of the answer`);
+      assert.ok(!view.masked.has(column), `${column} is not declared`);
+    }
   });
 
   it('activate() registers odoo_query with the declarations', async () => {
@@ -170,6 +142,26 @@ describe('odoo_query shortening (issue #22)', () => {
     const view = shieldView(out, ODOO_QUERY_PII_FIELDS);
     assert.ok(view);
     assert.ok(view.masked.has('partner_id'));
+  });
+
+  it('never exceeds the limit, whatever the limit and the number of records', () => {
+    const many = Array.from({ length: 5_000 }, (_, i) => ({ id: i, n: 'x'.repeat(i % 7) }));
+    const head = { model: 'account.move', scope: 'accounting', count: many.length, truncated: false };
+    // From the smallest limit the head fits in (about 100 characters).
+    const limits = [10_011, 9_999, 1_000];
+    for (let max = 120; max < 20_000; max += 97) limits.push(max);
+    for (const max of limits) {
+      const out = boundedEnvelopeJson(head, 'records', many, max);
+      assert.ok(out.length <= max, `${String(out.length)} > ${String(max)}`);
+      const parsed = JSON.parse(out) as { count: number; records: unknown[] };
+      assert.equal(parsed.count, parsed.records.length);
+    }
+  });
+
+  it('answers a search_read that returns no list as an error, not as no records', async () => {
+    const handler = createOdooQueryHandler({ client: stubClient(() => ({ unexpected: true })), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+    const out = await handler({ model: 'account.move', fields: ['name'] });
+    assert.match(out, /^Error: odoo_unexpected_result/);
   });
 
   it('the handler shortens a large read the same way', async () => {

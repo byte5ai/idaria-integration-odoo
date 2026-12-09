@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { buildOdooAgentToolkit, OdooEntitySync } from '@idaria/integration-odoo';
+import { shieldView } from './support/shield.js';
 
 // `query_graph` is a local copy of the kernel's `createGraphLookupTool`
 // (`@idaria/verifier`, ADR 0405). These tests pin the behaviour the copy has
@@ -122,15 +123,21 @@ describe('query_graph (graph lookup tool)', () => {
       { id: 9, displayName: 'Erika Beispiel', jobTitle: 'Dev', otherFields: { mobile: '+49 170 0000000', privateNote: 'x' } },
       { id: 10, displayName: 'Max Muster', workEmail: 'max@example.test' },
     ]);
-    // No column of the answer carries an undeclared prop on its own: every
-    // column is a listed one or `otherFields`, which is declared.
-    const declared = new Set((tool.piiFields ?? []).map((f) => f.path));
-    assert.ok(declared.has('people[].otherFields'));
-    assert.ok(declared.has('entities[].otherFields'));
-    for (const row of out.people) {
-      assert.equal(row['mobile'], undefined);
-      assert.equal(row['privateNote'], undefined);
+    // Through the shield's eyes: `people` is the record array, and every
+    // column that holds an undeclared prop is a masked one. A declared column
+    // is masked whatever an operator's `non_personal_fields` entry says
+    // (ADR 0091), so no entry (`…:hr.employee/otherFields`, `…/mobile`)
+    // brings `mobile` out in clear.
+    const view = shieldView(JSON.stringify(out), tool.piiFields ?? []);
+    assert.ok(view, 'the shield recognises the envelope');
+    assert.ok(view.masked.has('otherFields'));
+    const listed = new Set(['id', 'displayName', 'jobTitle', 'workEmail']);
+    for (const row of view.rows) {
+      for (const column of Object.keys(row)) {
+        assert.ok(listed.has(column) || view.masked.has(column), `column ${column} is listed or masked`);
+      }
     }
+    assert.ok(new Set((tool.piiFields ?? []).map((f) => f.path)).has('entities[].otherFields'));
   });
 
   it('an undeclared prop on a non-person model is folded the same way (#23)', async () => {
@@ -144,6 +151,7 @@ describe('query_graph (graph lookup tool)', () => {
   });
 
   it('every field the entity sync writes is a column of its own, none lands in otherFields (#23 drift guard)', async () => {
+    // Coupled to OdooEntitySync on purpose: a change there fails here loudly.
     // A full Odoo row per synced model, every field the sync reads set.
     const rows: Record<string, Record<string, unknown>> = {
       'res.partner': { id: 1, name: 'ACME', display_name: 'ACME GmbH', email: 'info@acme.example', vat: 'DE1', customer_rank: 1, supplier_rank: 1, is_company: true },
