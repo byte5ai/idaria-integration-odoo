@@ -83,7 +83,7 @@ export {
 } from './accountingExclusions.js';
 export type { AccountingFilter, DomainTerm, PayrollSettings, PinTerm } from './accountingExclusions.js';
 
-export { boundedResultJson, createOdooExecuteTool } from './odooToolkit.js';
+export { boundedResultJson, createOdooExecuteTool, odooPiiFieldsUnder } from './odooToolkit.js';
 
 export {
   buildOdooAgentToolkit,
@@ -123,6 +123,8 @@ export {
   createOdooQueryHandler,
   createOdooDescribeHandler,
   createOdooVersionHandler,
+  boundedEnvelopeJson,
+  ODOO_QUERY_PII_FIELDS,
 } from './odooReadTools.js';
 export type { OdooReadToolDeps } from './odooReadTools.js';
 

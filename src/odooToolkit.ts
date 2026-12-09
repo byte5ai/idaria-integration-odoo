@@ -133,6 +133,18 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooScalarPii('zip', 'ADDRESS'),
     odooScalarPii('city', 'ADDRESS'),
     odooScalarPii('vat', 'ORG'),
+    // integration-odoo 0.9.2 (privacy review of #22): further person fields
+    // of res.partner and account.move that odoo_execute and odoo_query can
+    // read. `parent_id` is a contact's company or person here.
+    odooM2oPii('parent_id'),
+    odooM2oPii('partner_shipping_id'),
+    odooScalarPii('email_formatted', 'EMAIL'),
+    odooScalarPii('email_normalized', 'EMAIL'),
+    odooScalarPii('phone_sanitized', 'PHONE'),
+    odooScalarPii('contact_address', 'ADDRESS'),
+    odooScalarPii('contact_address_complete', 'ADDRESS'),
+    odooScalarPii('commercial_company_name', 'ORG'),
+    odooScalarPii('company_name', 'ORG'),
     ...AUDIT_USER_PII,
   ],
   // integration-odoo 0.9.0 — `crm.lead` is a person model in the kernel's
@@ -176,6 +188,38 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooCrmM2oPii('activity_user_id'),
   ],
 };
+
+/**
+ * The `odoo_execute` declarations of `scopes`, for a tool whose records sit
+ * under the key `itemsKey` of an envelope (`odoo_query`'s `{ …, records: [ … ] }`):
+ * `[].partner_id[1]` becomes `records[].partner_id[1]`. One declaration source
+ * for both tools, so a person field declared for `odoo_execute` is declared
+ * for `odoo_query` too (issue #22). Duplicate paths (a field declared in two
+ * scopes) are listed once, the first scope's entry winning. Only for scopes
+ * whose results keep Odoo's raw `[id, label]` many2one pairs (accounting, HR):
+ * the CRM declarations name the `<field>_id` columns of its normalised rows.
+ *
+ * @internal exported for the tests
+ */
+export function odooPiiFieldsUnder(
+  itemsKey: string,
+  scopes: readonly OdooScope[],
+): readonly ToolPIIField[] {
+  if (scopes.includes('crm')) {
+    throw new Error('odooPiiFieldsUnder: the CRM declarations name normalised columns, not raw Odoo pairs');
+  }
+  const seen = new Set<string>();
+  const out: ToolPIIField[] = [];
+  for (const scope of scopes) {
+    for (const field of PII_FIELDS_BY_SCOPE[scope]) {
+      const path = itemsKey.concat(field.path);
+      if (seen.has(path)) continue;
+      seen.add(path);
+      out.push({ ...field, path, idPath: itemsKey.concat(field.idPath) });
+    }
+  }
+  return out;
+}
 
 /**
  * Builds the single `odoo_execute` tool for a sub-agent. The tool is
