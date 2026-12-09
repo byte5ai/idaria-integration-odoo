@@ -219,10 +219,19 @@ by one), fields the setting already covers, fields an admin decided on before.
 A column that a later plugin version no longer declares keeps its entry and
 shows `declaration_withdrawn` until the operator confirms or reverts it.
 
+A take-over covers only columns the page lists: the tool has returned the
+column while it was masked, and the classification has run since (on plugin
+activation, every six hours, or on demand). `code` and `message` come with a
+refusal only, so they are listed after the tool's first refusal and may need a
+second take-over.
+
 On an older kernel, or while the consumer plugin does not pass the list on, the
 operator types the entries of the table (`<tool>:-/<column>`) into
-`non_personal_fields` and confirms them on the page, as a transition. Entries
-typed before stay in force. Those for `odoo_host` and `database` of
+`non_personal_fields`, as a transition. They apply from the next turn and need
+no confirmation on the page; a column cleared this way before the page listed
+it stays off the page. Entries typed before stay in force. To replace them by
+an audited take-over, remove them, let the tools return the columns masked, let
+the classification run and take the proposal over. Entries for `odoo_host` and `database` of
 `odoo_crm_confirm` and for `status`, `operation`, `odoo_host`, `database`,
 `fixed_*` and `next_step` of the two propose tools match nothing and can be
 removed; review an entry for `wert` against the paragraph above. The note text

@@ -198,7 +198,7 @@ const REFUSAL_COLUMNS = ['code', 'message'] as const;
 
 /**
  * The columns each write tool proposes as not personal (ADR 0430). Only
- * columns whose every value is a constant of this file. Never one that can
+ * columns whose every value is a constant of this plugin. Never one that can
  * hold Odoo data or text somebody wrote: not `wert` (title, description and
  * note text stand there), not `name`, `description`, `note_text`, `lead_name`.
  */
