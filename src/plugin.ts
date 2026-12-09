@@ -47,6 +47,7 @@ import {
 } from './agentToolkit.js';
 import {
   ODOO_DESCRIBE_PROMPT_DOC,
+  ODOO_QUERY_PII_FIELDS,
   ODOO_QUERY_PROMPT_DOC,
   ODOO_VERSION_PROMPT_DOC,
   createOdooDescribeHandler,
@@ -321,7 +322,9 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
     disposeQueryTool = ctx.tools.register(
       odooQueryToolSpec,
       createOdooQueryHandler(readToolDeps),
-      { promptDoc: ODOO_QUERY_PROMPT_DOC },
+      // Issue #22: the person fields of the records, from the same source as
+      // `odoo_execute`; the shield masks them whatever an operator entry says.
+      { promptDoc: ODOO_QUERY_PROMPT_DOC, piiFields: ODOO_QUERY_PII_FIELDS },
     );
     disposeDescribeTool = ctx.tools.register(
       odooDescribeToolSpec,

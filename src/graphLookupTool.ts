@@ -18,8 +18,11 @@
  * masking journal, account or department names, and a node's extra fields are
  * columns of the row (`email`, `workPhone` …) instead of a nested `extras`
  * object: the privacy shield applies a declaration to the columns of the one
- * record array only. At runtime `zod` resolves to the host's copy (peer
- * dependency).
+ * record array only. Since 0.9.2 (issue #23) only the props listed per model
+ * in `GRAPH_LOOKUP_COLUMNS` are columns of their own; every other prop sits in
+ * the declared object column `otherFields`, so a prop nobody declared cannot
+ * be cleared by an operator entry. At runtime `zod` resolves to the host's
+ * copy (peer dependency).
  */
 
 import { z } from 'zod';
@@ -65,12 +68,41 @@ const GRAPH_LOOKUP_MODELS: Record<OdooScope, ReadonlySet<string>> = {
 const PERSON_MODELS: ReadonlySet<string> = new Set(['res.partner', 'hr.employee']);
 
 /**
+ * The synced props a row carries as columns of their own, per model: the
+ * fields `OdooEntitySync` writes, each either declared below or reviewed as
+ * not personal (issue #23). Any other prop on a node (one a later sync adds,
+ * one another writer puts on an `odoo` node) goes into the one column
+ * {@link UNDECLARED_COLUMN}, which is declared: fail closed, it stays masked
+ * whatever an operator's `non_personal_fields` entry says. A new prop becomes
+ * a column of its own only by being listed here, and declared if it can hold
+ * a person.
+ *
+ * Reviewed as not personal on their own (issue #23): partner flags and ranks,
+ * an employee's job title and department, journal, account and currency
+ * fields. A job title or department next to a masked name can narrow down a
+ * person; they stay undeclared so that an operator can release them
+ * (ADR 0091), and are masked by the shield's shape rules until then.
+ */
+const GRAPH_LOOKUP_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'res.partner': new Set(['email', 'vat', 'isCompany', 'customerRank', 'supplierRank']),
+  'hr.employee': new Set(['workEmail', 'workPhone', 'jobTitle', 'departmentName']),
+  'hr.department': new Set(['managerName']),
+  'account.journal': new Set(['code', 'type', 'currency']),
+  'account.account': new Set(['code', 'accountType', 'currency', 'deprecated']),
+  'res.currency': new Set(['symbol', 'rounding', 'decimalPlaces', 'active']),
+};
+
+/** The column that holds a node's props outside {@link GRAPH_LOOKUP_COLUMNS}. */
+const UNDECLARED_COLUMN = 'otherFields';
+
+/**
  * Privacy-shield declarations of the answer, one column each. `people[]`
  * holds res.partner / hr.employee nodes (entity-sync fields `email`, `vat` /
  * `workEmail`, `workPhone`); `entities[]` holds the rest, where only a
  * department's `managerName` is a person. The value is its own dedup key for
  * scalars; a VAT id is masked with the ORG label (a sole trader's VAT id
- * identifies a person).
+ * identifies a person). `otherFields` (issue #23) holds every prop not
+ * listed in {@link GRAPH_LOOKUP_COLUMNS} and is masked as one column.
  */
 const GRAPH_LOOKUP_PII_FIELDS: readonly ToolPIIField[] = [
   { path: 'people[].displayName', idPath: 'people[].id', type: 'PERSON' },
@@ -79,6 +111,10 @@ const GRAPH_LOOKUP_PII_FIELDS: readonly ToolPIIField[] = [
   { path: 'people[].workPhone', idPath: 'people[].workPhone', type: 'PHONE' },
   { path: 'people[].vat', idPath: 'people[].vat', type: 'ORG' },
   { path: 'entities[].managerName', idPath: 'entities[].managerName', type: 'PERSON' },
+  // Issue #23: whatever is not listed in GRAPH_LOOKUP_COLUMNS, masked as one
+  // object column (keyed by the row's id) that no operator entry clears.
+  { path: `people[].${UNDECLARED_COLUMN}`, idPath: 'people[].id', type: 'PERSON' },
+  { path: `entities[].${UNDECLARED_COLUMN}`, idPath: 'entities[].id', type: 'PERSON' },
 ];
 
 const GraphLookupInputSchema = z.object({
@@ -102,7 +138,7 @@ export function createGraphLookupTool(
         'Use this BEFORE `odoo_execute` whenever the question is about stable master data — names of journals, departments, partners, accounts — because the graph answers in <10 ms instead of an Odoo round-trip.',
         'Data is synced from Odoo every 6h. Transactional state (open invoices, payments, leaves, contract amounts) is NOT in the graph and MUST come from `odoo_execute`.',
         'Input: `model` (required) + optional `name_contains` for case-insensitive substring on displayName/id + optional `limit` (default 25, max 200).',
-        'Answer: `{ model, count, people }` for res.partner / hr.employee, `{ model, count, entities }` for every other model; each row has `id`, `displayName` and the node\'s synced fields as further columns (e.g. `email`, `jobTitle`, `managerName`).',
+        'Answer: `{ model, count, people }` for res.partner / hr.employee, `{ model, count, entities }` for every other model; each row has `id`, `displayName` and the node\'s synced fields as further columns (e.g. `email`, `jobTitle`, `managerName`); fields the plugin does not know are kept together in `otherFields`.',
         scope === 'hr'
           ? 'HR entities in the graph are already red-line-scrubbed (no wage, no private contact, no bank).'
           : '',
@@ -143,7 +179,7 @@ export function createGraphLookupTool(
           limit,
         });
         const rows = entities.map((e) => ({
-          ...collectExtras(e.props),
+          ...collectExtras(model, e.props),
           id: e.props['id'],
           displayName: e.props['displayName'],
         }));
@@ -160,17 +196,27 @@ export function createGraphLookupTool(
 }
 
 /**
- * Pull the useful extra fields off a node. We skip the `system`, `model`,
- * `id`, `displayName` keys (already returned at the top level) and every
- * internal-bookkeeping key so the sub-agent doesn't waste tokens.
+ * The extra fields of a node as columns of its row. The `system`, `model`,
+ * `id` and `displayName` keys (returned by the caller) and empty values are
+ * skipped. A prop listed for the model in {@link GRAPH_LOOKUP_COLUMNS} is a
+ * column of its own; every other prop goes into {@link UNDECLARED_COLUMN}
+ * (issue #23), present only when there is one.
  */
-function collectExtras(props: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+function collectExtras(
+  model: string,
+  props: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const listed = GRAPH_LOOKUP_COLUMNS[model] ?? new Set<string>();
   const skip = new Set(['system', 'model', 'id', 'displayName']);
+  const columns: Record<string, unknown> = {};
+  const undeclared: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(props)) {
     if (skip.has(k)) continue;
     if (v === undefined || v === null || v === '') continue;
-    out[k] = v;
+    if (listed.has(k)) columns[k] = v;
+    else undeclared[k] = v;
   }
-  return out;
+  return Object.keys(undeclared).length > 0
+    ? { ...columns, [UNDECLARED_COLUMN]: undeclared }
+    : columns;
 }
