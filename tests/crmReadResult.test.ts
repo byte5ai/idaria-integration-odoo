@@ -112,6 +112,44 @@ describe('CRM read results — unset values (E2E B7)', () => {
     }
   });
 
+  it('with withIds: false the name stays in its column and the <field>_id column is left out (deliver_data table)', async () => {
+    const client = stubClient((call) =>
+      call.method === 'fields_get'
+        ? LEAD_FIELDS
+        : [
+            { id: 48, partner_id: [14, 'Azure Interior'], name: 'X' },
+            { id: 49, partner_id: false, name: 'Y' },
+          ],
+    );
+    const outcome = await executeOdoo(
+      { scope: 'crm', model: 'crm.lead', method: 'search_read', positionalArgs: [[]], kwargs: { fields: ['partner_id', 'name'] }, withIds: false },
+      { client, entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER },
+    );
+    assert.equal(outcome.ok, true);
+    if (outcome.ok) {
+      assert.deepEqual(outcome.result, [
+        { id: 48, partner_id: 'Azure Interior', name: 'X' },
+        { id: 49, partner_id: null, name: 'Y' },
+      ]);
+    }
+  });
+
+  it('the CRM odoo_execute takes with_ids: false and keeps the declared PII columns', async () => {
+    const tool = createOdooExecuteTool('crm', { client: leadClient([]), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+    const withIds = JSON.parse(await tool.handle({ model: 'crm.lead', method: 'search_read', positional_args: [[]], kwargs: { fields: ['partner_id'] } })) as Array<Record<string, unknown>>;
+    assert.ok('partner_id_id' in (withIds[0] ?? {}), 'default keeps the id column');
+    const names = JSON.parse(await tool.handle({ model: 'crm.lead', method: 'search_read', positional_args: [[]], kwargs: { fields: ['partner_id'] }, with_ids: false })) as Array<Record<string, unknown>>;
+    assert.ok(!Object.keys(names[0] ?? {}).some((k) => k.endsWith('_id_id')), 'no <field>_id columns');
+    assert.ok('partner_id' in (names[0] ?? {}));
+    const paths = (tool.piiFields ?? []).map((f) => f.path);
+    assert.ok(paths.includes('[].partner_id'), 'the declared label column is unchanged');
+    assert.equal(tool.piiFields?.find((f) => f.path === '[].partner_id')?.idPath, '[].partner_id_id');
+    const props = (tool.spec.input_schema as { properties: Record<string, unknown> }).properties;
+    assert.ok('with_ids' in props);
+    const accounting = createOdooExecuteTool('accounting', { client: leadClient([]), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+    assert.ok(!('with_ids' in (accounting.spec.input_schema as { properties: Record<string, unknown> }).properties));
+  });
+
   it('keeps the pair when the record already has a field named <field>_id', async () => {
     const types = { ...LEAD_FIELDS, partner_id_id: { type: 'integer' } };
     const row = { id: 48, partner_id: [14, 'Azure Interior'], partner_id_id: 7 };

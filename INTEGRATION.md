@@ -88,7 +88,7 @@ and HR results are not touched:
 | Odoo sends | The agent gets |
 |---|---|
 | `false` in a field that is not `boolean` (`contact_name: false`, `date_deadline: false`) | `null`; a `boolean` field keeps `false`, a field whose type is unknown keeps its value |
-| a many2one pair `partner_id: [14, "Azure Interior"]` | the name in the field's own column and the id in `<field>_id`: `partner_id: "Azure Interior"`, `partner_id_id: 14`; unset: `null` in both; a record that has a field `<field>_id` already keeps the pair |
+| a many2one pair `partner_id: [14, "Azure Interior"]` | the name in the field's own column and the id in `<field>_id`: `partner_id: "Azure Interior"`, `partner_id_id: 14`; unset: `null` in both; a record that has a field `<field>_id` already keeps the pair. `with_ids: false` in the request leaves the `<field>_id` columns out: the name only (see below) |
 | an `html` field (`mail.message.body`, `crm.lead.description`) | plain text: paragraphs, block elements and `<br>` become line breaks, list items `- `, tags (script and style with their content) and comments removed, entities decoded. One linear scan, nothing fetched; broken HTML gives text |
 
 The types come from `fields_get` (once per model, in the response cache, the
@@ -106,6 +106,27 @@ declared (`partner_id`, `user_id`, `commercial_partner_id`, `parent_id`,
 `default_user_id`, `partner_assigned_id`, `author_id`, `create_uid`,
 `write_uid`, `activity_user_id`), plus `referred` and `email_cc`. A table built from the result (`deliver_data`) shows
 names, not `[id, name]` pairs.
+
+**Tables (`deliver_data`, E2E finding B15).** The kernel builds a table's
+columns from the JSON keys of the rows (`columnsOf` and `toTableData`,
+`middleware/src/triggers/dataActions.ts`): the column head is the key, and a
+tool cannot hand over labels or hide a column. Every `<field>_id` column would
+therefore show up next to its name column (`partner_id` = name,
+`partner_id_id` = number). `odoo_execute` in the CRM scope takes the optional
+boolean `with_ids` for `search_read` and `read`; the tool description tells the
+model to pass `with_ids: false` when it shows the result as a table. Then each
+many2one field is one column holding the name (`null` when unset) and no
+`<field>_id` column exists. The default is `true` (unchanged result, the model
+keeps the ids for its next query); it is not part of the Odoo request, the
+response cache or the domain checks, and the other scopes do not know it.
+Nothing else moves: the column names are still Odoo's field names, so the
+declared `piiFields` and the operator's `non_personal_fields` entries
+(`odoo_crm_execute:crm.lead/stage_id`, `…:crm.stage/name`, `…:crm.lead/team_id`,
+`…:mail.message/body`) match as before. The kernel's privacy guard (v4) masks
+by the declared label column; the `idPath` of the declaration names the id
+column and stays as declared. A readable column head (`Kunde` instead of
+`partner_id`) needs a label mapping in the kernel's table; that is not part
+of this plugin.
 
 **What is written (ADR 0421 §1).** W1: `crm.lead` `create` with
 `type = opportunity`, `user_id = false`, `tag_ids = [(6, 0, [<idaria tag>])]`,
@@ -175,6 +196,26 @@ The former preview entries (`status`, `operation`, `odoo_host`, `database`,
 `fixed_*`, `next_step` of the two propose tools) match nothing any more and
 can be removed. `name` is never listed: a declaration wins over an entry.
 
+**Release of these structural columns (ADR 0430).** From kernel v0.289.0 a
+plugin may declare columns as a *proposal* when it registers a tool
+(`ToolRegistrationOptions.nonPersonalFields`, plugin-api 1.127.0); the kernel's
+privacy guard never reads it as an effect. This package does not declare the
+proposal itself and `OdooCrmTool` carries none; the columns above are what a
+consumer plugin may declare for these tools. As long as none is declared, the
+entries are typed as described below. With a declaration, the operator takes
+the proposal over on **Privacy → Fields** for the plugin in one step (accept: one
+scoped entry `<tool>:-/<column>` per listed field, one audit row each naming
+the plugin, undoable while it is the latest batch). Skipped with a reason:
+fields rated `personal`, fields a name detector flagged (`detector_hit`: confirm
+those one by one), fields the setting already covers, fields an admin decided on
+before. A column that a later plugin version no longer declares keeps its
+entry and shows `declaration_withdrawn` until the operator confirms or reverts
+it. A column that is only a *proposal* stays masked until then, so the model
+cannot read its own refusal codes before the take-over. On an older kernel,
+or without a declaration, the entries are typed into `non_personal_fields` and
+confirmed on the page, as a transition. The note text `odoo_crm_execute:mail.message/body` is not part of
+a take-over: it needs the explicit release above.
+
 **"Erfasst für" (`recorded_for`).** The display name the channel stated for the
 turn (`callerUserRef.displayName`; Teams states it), with line breaks and
 control characters folded to spaces, at most 120 characters. Without one, a
@@ -234,7 +275,33 @@ odoo_crm_execute:mail.message/body
 | scope | `mail.message` | for a tool named `odoo_*` the shield takes the scope from the call's input `model` (privacy guard `scopeOf`) |
 | field | `body` | the column of the `search_read` rows |
 
-Operator steps:
+Operator steps depend on the kernel (ADR 0430, ADR 0429).
+
+**Kernel v0.289.0 and later: release on the page, do not type the entry.**
+The kernel's catalogue lists `mail.message` as a person model, so the field
+`body` is rated `personal`: it is never suggested, never auto-approved and
+never part of a take-over of the plugin's proposals, and a plain confirm is
+refused (409 `action_not_allowed`, `overridable: true`). Order matters:
+
+1. Let the agent **read a note once** (a `search_read` on `mail.message` of a
+   `crm.lead`) while `body` is still masked.
+2. Let the classification **recompute** (on plugin activation, every six
+   hours, or on demand). The field `odoo_crm_execute:mail.message/body` is
+   listed on **Privacy → Fields** only after that.
+3. On **Privacy → Fields**, choose **Trotzdem freigeben** (*release anyway*;
+   `confirm` with `override: true`) for `body` of `mail.message`, and confirm
+   the warning. This one step writes exactly the scoped entry above, records
+   the decision with the basis `operator_override` and the audit row
+   `privacy.field_override`, and shows the field as `confirmed`. If the
+   field's fingerprint changes later, the page shows a conflict
+   (`confirmed_conflict`), which is confirmed again.
+
+A typed entry keeps the field **off** the page: a read under an entry that
+already clears `body` adds no row, so the page never lists it and there is no
+override and no audit row that names the field. On a kernel from v0.289.0 do
+not type the entry.
+
+**Older kernel (before v0.289.0): entry plus confirm, as a transition.**
 
 1. Add the line above to `non_personal_fields`.
 2. On the page **Privacy → Fields**, **confirm** the field `body` of

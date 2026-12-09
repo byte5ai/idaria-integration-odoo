@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.1
+
+Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
+
+### CRM read results as a table, release path of ADR 0429 / 0430 (documentation)
+
+- `odoo_execute` in the CRM scope takes the optional boolean `with_ids` for `search_read` and `read` (E2E finding B15). `false` leaves the `<field>_id` columns of many2one fields out, so a table built with `deliver_data` has one column per field with the name only, not `partner_id` next to `partner_id_id`. Default `true`, result unchanged. Column names stay Odoo's field names: `piiFields` and the operator's `non_personal_fields` entries match as before. The tool description tells the model to pass `with_ids: false` for a table. The column heads are the JSON keys of the rows because the kernel's table has no label mapping (`middleware/src/triggers/dataActions.ts`); readable heads are a kernel change.
+- `INTEGRATION.md`: release path after ADR 0430 and ADR 0429. From kernel v0.289.0 the operator takes over a plugin's proposals for the structural columns on Privacy → Fields (this package declares none itself), and releases `odoo_crm_execute:mail.message/body` with "Trotzdem freigeben" (first read a note, let the classification recompute, then release; a typed entry keeps the field off the page). On an older kernel: entry plus confirm as a transition.
+
 ## 0.9.0
 
 Requires idaria core **v0.276.0** or newer (`compat.core >=1.121.0 <2.0`, ADR 0405). Contains the CRM scope (ADR 0421), #16 and the changes below.

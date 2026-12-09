@@ -254,6 +254,12 @@ export interface OdooExecuteArgs {
   method: string;
   positionalArgs: unknown[];
   kwargs: Record<string, unknown>;
+  /**
+   * CRM `search_read` / `read` only: `false` leaves the `<field>_id` columns
+   * of many2one fields out of the result (a table shows the names only).
+   * Default `true`; other scopes and methods ignore it.
+   */
+  withIds?: boolean;
 }
 
 /**
@@ -384,7 +390,7 @@ export async function executeOdoo(
     result = noteFilter(result);
   }
   if (args.scope === 'crm' && (args.method === 'search_read' || args.method === 'read')) {
-    result = await readableCrmRecords(args.model, result, deps);
+    result = await readableCrmRecords(args.model, result, deps, args.withIds);
   }
   // A message is no entity of the knowledge graph: its chatter stays out.
   const refs = args.model === 'mail.message' ? [] : extractOdooEntityRefs(args.model, args.method, result);
@@ -453,9 +459,14 @@ async function crmFieldTypes(model: string, deps: ExecuteDeps): Promise<FieldTyp
 }
 
 /** E2E finding B7: unset values as `null`, HTML fields as plain text (`crm/crmReadResult.ts`). */
-async function readableCrmRecords(model: string, result: unknown, deps: ExecuteDeps): Promise<unknown> {
+async function readableCrmRecords(
+  model: string,
+  result: unknown,
+  deps: ExecuteDeps,
+  withIds: boolean | undefined,
+): Promise<unknown> {
   if (!Array.isArray(result) || result.length === 0) return result;
-  return normalizeCrmRecords(result, await crmFieldTypes(model, deps));
+  return normalizeCrmRecords(result, await crmFieldTypes(model, deps), { withIds });
 }
 
 function findRedLineFieldViolation(
