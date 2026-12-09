@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.2
+
+Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
+
+### `odoo_query` declares its person fields (#22)
+
+- `odoo_query` registers with `piiFields`: the declarations of `odoo_execute` in the scopes it reads (accounting), under `records[]` (`records[].partner_id[1]`, `records[].email` …). The privacy shield masks these columns whatever an operator's `non_personal_fields` entry says, as for `odoo_execute`.
+- An answer over 40,000 characters keeps its leading records whole and stays valid JSON: `count` is the number returned, `total` the number read, `truncated` is true. It used to be cut as text, so it was no longer JSON and no declaration could apply. `odoo_describe` shortens its field list the same way.
+- Found alongside: the kernel's fast-lane hand-off cuts tool output as text as well (byte5ai/idaria#2704).
+
+### `query_graph`: undeclared synced fields stay masked (#23)
+
+- Only the fields the entity sync writes are columns of their own, per model, each declared or reviewed as not personal. Any other field on a graph node (one a later sync adds, or another writer puts there) goes into the object column `otherFields`, which is declared: it stays masked and no operator entry clears it. Today's sync writes no such field, so answers do not change.
+
 ## 0.9.1
 
 Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
