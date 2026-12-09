@@ -34,7 +34,8 @@ import {
   scopeForModel,
   type OdooScope,
 } from './odooCore.js';
-import type { EntityRefBus } from './kernel-types.js';
+import type { EntityRefBus, ToolPIIField } from './kernel-types.js';
+import { boundedResultJson, odooPiiFieldsUnder } from './odooToolkit.js';
 import type { OdooResponseCache } from './odooResponseCache.js';
 
 const MAX_OUTPUT_CHARS = 40_000;
@@ -128,11 +129,44 @@ async function runRead(
 }
 
 function boundJson(value: unknown): string {
-  const json = JSON.stringify(value);
-  if (json.length > MAX_OUTPUT_CHARS) {
-    return `${json.slice(0, MAX_OUTPUT_CHARS)}\n\n…[truncated, original ${String(json.length)} chars — narrow with \`limit\` or \`fields\`]`;
+  return boundedResultJson(value, MAX_OUTPUT_CHARS);
+}
+
+/**
+ * An envelope `{ ...head, [itemsKey]: items }` as JSON of at most `maxChars`,
+ * always valid JSON of the same shape (issue #22). Too many items: the
+ * trailing ones are dropped whole, never cut mid-record, `count` becomes the
+ * number kept, `total` the number read and `truncated` is true. Every key
+ * beside the items is a protocol key the privacy shield reads as metadata
+ * (`model`, `scope`, `count`, `total`, `truncated`), so the shield still
+ * recognises the envelope, takes the items as its rows and applies the
+ * declared `records[].…` paths to them. A note in another key would be copied
+ * onto every row as a column.
+ */
+export function boundedEnvelopeJson(
+  head: Readonly<Record<string, unknown>>,
+  itemsKey: string,
+  items: readonly unknown[],
+  maxChars: number,
+): string {
+  const full = JSON.stringify({ ...head, [itemsKey]: items });
+  if (full.length <= maxChars) return full;
+  const shortened = (kept: readonly unknown[]): Record<string, unknown> => ({
+    ...head,
+    count: kept.length,
+    total: items.length,
+    truncated: true,
+    [itemsKey]: kept,
+  });
+  const kept: unknown[] = [];
+  let size = JSON.stringify(shortened([])).length;
+  for (const item of items) {
+    const itemSize = (JSON.stringify(item) ?? 'null').length + (kept.length > 0 ? 1 : 0);
+    if (size + itemSize > maxChars) break;
+    kept.push(item);
+    size += itemSize;
   }
-  return json;
+  return JSON.stringify(shortened(kept));
 }
 
 // ---------------------------------------------------------------------------
@@ -148,12 +182,27 @@ const QueryInputSchema = z.object({
   order: z.string().optional(),
 });
 
+/** The key of `odoo_query`'s answer that holds the records. */
+const ODOO_QUERY_ITEMS_KEY = 'records';
+
+/**
+ * The person fields of `odoo_query`'s records (issue #22): the declarations of
+ * `odoo_execute` in the scopes this tool reads, under `records[]`. Registered
+ * with the tool (`ToolRegistrationOptions.piiFields`), so the privacy shield
+ * masks them whatever an operator's `non_personal_fields` entry says.
+ */
+export const ODOO_QUERY_PII_FIELDS: readonly ToolPIIField[] = odooPiiFieldsUnder(
+  ODOO_QUERY_ITEMS_KEY,
+  GENERIC_READ_SCOPES,
+);
+
 export const odooQueryToolSpec = {
   name: 'odoo_query',
   description: [
     'Read records from Odoo (read-only search_read). Use for questions about ERP data across the whitelisted accounting models. HR data is not readable here.',
     'Pass the Odoo model (e.g. "account.move", "res.partner"), an optional Odoo domain filter, the fields to return, and a limit.',
     'NEVER creates, updates or deletes.',
+    'Answer: `{ model, scope, count, truncated, records }`. A result too large to return keeps its leading records whole; then `total` is the number read and `count` the number returned — narrow it with `limit`, `fields` or a tighter domain.',
     `Allowed models — ${allowedModelsLine()}.`,
   ].join(' '),
   input_schema: {
@@ -206,14 +255,18 @@ export function createOdooQueryHandler(deps: OdooReadToolDeps) {
 
     const res = await runRead(scope, model, 'search_read', [domain ?? []], kwargs, deps);
     if (!res.ok) return res.message;
-    const rows = Array.isArray(res.result) ? res.result : [];
-    return boundJson({
-      model,
-      scope,
-      count: rows.length,
-      truncated: rows.length >= Math.min(limit ?? DEFAULT_LIMIT, MAX_LIMIT),
-      records: res.result,
-    });
+    const rows: readonly unknown[] = Array.isArray(res.result) ? res.result : [];
+    return boundedEnvelopeJson(
+      {
+        model,
+        scope,
+        count: rows.length,
+        truncated: rows.length >= Math.min(limit ?? DEFAULT_LIMIT, MAX_LIMIT),
+      },
+      ODOO_QUERY_ITEMS_KEY,
+      rows,
+      MAX_OUTPUT_CHARS,
+    );
   };
 }
 
@@ -294,7 +347,7 @@ export function createOdooDescribeHandler(deps: OdooReadToolDeps) {
         ? { relation: meta.relation }
         : {}),
     }));
-    return boundJson({ model, scope, count: fields.length, fields });
+    return boundedEnvelopeJson({ model, scope, count: fields.length }, 'fields', fields, MAX_OUTPUT_CHARS);
   };
 }
 

@@ -178,6 +178,31 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
 };
 
 /**
+ * The `odoo_execute` declarations of `scopes`, for a tool whose records sit
+ * under the key `itemsKey` of an envelope (`odoo_query`'s `{ …, records: [ … ] }`):
+ * `[].partner_id[1]` becomes `records[].partner_id[1]`. One declaration source
+ * for both tools, so a person field declared for `odoo_execute` is declared
+ * for `odoo_query` too (issue #22). Duplicate paths (a field declared in two
+ * scopes) are listed once.
+ */
+export function odooPiiFieldsUnder(
+  itemsKey: string,
+  scopes: readonly OdooScope[],
+): readonly ToolPIIField[] {
+  const seen = new Set<string>();
+  const out: ToolPIIField[] = [];
+  for (const scope of scopes) {
+    for (const field of PII_FIELDS_BY_SCOPE[scope]) {
+      const path = itemsKey.concat(field.path);
+      if (seen.has(path)) continue;
+      seen.add(path);
+      out.push({ ...field, path, idPath: itemsKey.concat(field.idPath) });
+    }
+  }
+  return out;
+}
+
+/**
  * Builds the single `odoo_execute` tool for a sub-agent. The tool is
  * scope-locked at construction time — the accounting sub-agent can't
  * accidentally query HR models and vice versa. Output is serialised as
