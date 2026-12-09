@@ -264,8 +264,9 @@ export interface OdooExecuteArgs {
 
 /**
  * Validates a request against the scope's whitelists + HR red-line rules and
- * runs it. Publishes EntityRefs on success, outside the HR scope. Used by both the sub-agent
- * toolkit and (historically) the HTTP proxy route — single source of truth.
+ * runs it. Publishes EntityRefs on success (none for the HR scope or
+ * `mail.message`, see `entityRefsOf`). Used by both the sub-agent toolkit
+ * and (historically) the HTTP proxy route — single source of truth.
  */
 export async function executeOdoo(
   args: OdooExecuteArgs,

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.3
+
+Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
+
+### HR-scope reads leave no entity refs in the knowledge graph (#33, #34; ADR 0424, ADR 0440)
+
+- Reads in the HR scope (`odoo.agentToolkit.hr`, `odoo.executeTool.hr`, used by `@idaria/agent-odoo-hr` behind `hr.records`) no longer publish entity refs. Before, a `search`, `read` or `search_read` there added an `OdooEntity` node for each record (with its id; for `read` and `search_read` also its name) and a `CAPTURED` edge from the turn to the shared knowledge graph, which is not partitioned by access scope.
+- The rule covers the whole HR scope, not only single models: every model in it holds HR records. A cached HR answer publishes none either. The directory data the entity sync writes for employees and departments (ADR 0440 point 6) is unchanged, and so are entity refs from the accounting and CRM scopes.
+- Nodes and edges that HR-scope reads wrote before 0.9.3 stay until they are removed, per instance. Remove the `odoo` nodes of HR models other than `hr.employee` and `hr.department`, and every `CAPTURED` edge from a turn to a node of an HR model. Where the entity sync is on, keep the `hr.employee` and `hr.department` nodes: the sync writes the same nodes. Where it is off, remove them as well. This is not the cleanup step of the 0.9.0 rollout, which removed synced accounts, journals and contacts.
+
 ## 0.9.2
 
 Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
@@ -24,12 +34,6 @@ Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
 
 - `odoo_execute` in the CRM scope takes the optional boolean `with_ids` for `search_read` and `read` (E2E finding B15). `false` leaves the `<field>_id` columns of many2one fields out, so a table built with `deliver_data` has one column per field with the name only, not `partner_id` next to `partner_id_id`. Default `true`, result unchanged. Column names stay Odoo's field names: `piiFields` and the operator's `non_personal_fields` entries match as before. The tool description tells the model to pass `with_ids: false` for a table. The column heads are the JSON keys of the rows because the kernel's table has no label mapping (`middleware/src/triggers/dataActions.ts`); readable heads are a kernel change.
 - `INTEGRATION.md`: release path after ADR 0430 and ADR 0429. From kernel v0.289.0 the operator takes over a plugin's proposals for the structural columns on Privacy → Fields (this package declares none itself), and releases `odoo_crm_execute:mail.message/body` with "Trotzdem freigeben" (first read a note, let the classification recompute, then release; a typed entry keeps the field off the page). On an older kernel: entry plus confirm as a transition.
-
-### HR-scope reads leave no entity refs in the knowledge graph (ADR 0424, ADR 0440)
-
-- Reads in the HR scope (`odoo.agentToolkit.hr`, `odoo.executeTool.hr`, used by `@idaria/agent-odoo-hr` behind `hr.records`) no longer publish entity refs. Before, a `search`, `read` or `search_read` there added an `OdooEntity` node with the record's name, and a `CAPTURED` edge from the turn, to the shared knowledge graph, which is not partitioned by access scope.
-- The rule covers the whole HR scope, not only single models: every model in it holds HR records. The directory data the entity sync writes for employees and departments (ADR 0440 point 6) is unchanged, and so are entity refs from the accounting and CRM scopes.
-- Nodes and edges that HR-scope reads wrote before 0.9.1 stay until they are removed; repeat the knowledge-graph cleanup step of the 0.9.0 rollout per instance.
 
 ## 0.9.0
 
