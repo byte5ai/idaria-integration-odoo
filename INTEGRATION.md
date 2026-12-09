@@ -66,6 +66,9 @@ interface OdooCrmTool extends LocalSubAgentTool {
   // Pass the kernel's call context through unchanged as the 2nd argument.
   handle(input: unknown, context?: NativeToolCallContext): Promise<string>;
   readonly writeCapabilities?: readonly WriteCapability[]; // set on odoo_crm_confirm
+  // Columns proposed as not personal (ADR 0430, since 0.10.0): pass to
+  // ctx.tools.register (needs plugin-api 1.127.0 in the registering plugin).
+  readonly nonPersonalFields?: readonly string[];
   // piiFields as on every LocalSubAgentTool: pass to ctx.tools.register.
 }
 ```
@@ -168,7 +171,8 @@ person's and Odoo name (customer, the log note or last line naming the person
 it is recorded for, the lead's name, duplicate titles with their customer) and
 is the one declared column (`[].name`, PERSON). `feld` and `wert` hold labels,
 plugin-made values (target, fixed parts, status, next step) and the values the
-model passed in itself (title, revenue, date, description, note text); the
+model passed in itself, after the kernel restored surrogates, so they can hold real
+names (title, revenue, date, description, note text); the
 detectors still check `wert`. A row without a value in a column leaves the key
 out (rendered "—"); an unset value (no customer, no revenue, Odoo's `false`)
 has no row; a revenue of `0` stays.
@@ -182,39 +186,58 @@ has no row; a revenue of `0` stays.
 
 A refusal of any tool is one object `{ ok: false, code, message }`. Declared
 PII: `name` of the previews; `partner`, `lead_partner`, `recorded_for` of
-confirm. The `non_personal_fields` entries the operator may set
-(`<tool>:-/<column>`, 18):
+confirm.
+
+**Columns proposed as not personal (ADR 0430, since 0.10.0).** Each write tool
+carries `nonPersonalFields` (`CRM_NON_PERSONAL_FIELDS`), 14 columns whose every
+value is a constant of the plugin:
 
 | Tool | Columns |
 |---|---|
-| `odoo_crm_propose_opportunity` | `feld`, `wert`, `code`, `message` |
-| `odoo_crm_propose_note` | `feld`, `wert`, `code`, `message` |
-| `odoo_crm_confirm` | `status`, `operation`, `record_model`, `odoo_host`, `database`, `code`, `message` |
+| `odoo_crm_propose_opportunity` | `feld`, `code`, `message` |
+| `odoo_crm_propose_note` | `feld`, `code`, `message` |
+| `odoo_crm_confirm` | `status`, `operation`, `record_model`, `code`, `message` |
 | `odoo_crm_discard` | `status`, `code`, `message` |
 
-The former preview entries (`status`, `operation`, `odoo_host`, `database`,
-`fixed_*`, `next_step` of the two propose tools) match nothing any more and
-can be removed. `name` is never listed: a declaration wins over an entry.
+`wert` is **not** proposed: next to plugin-made values it holds the title, the
+description and the note text, which can name a person. The shield clears whole
+columns, so clearing `wert` clears these texts too. Names are never proposed;
+`name`, `partner`, `lead_partner` and `recorded_for` are declared as PII, and a
+declaration wins over an entry.
 
-**Release of these structural columns (ADR 0430).** From kernel v0.289.0 a
-plugin may declare columns as a *proposal* when it registers a tool
-(`ToolRegistrationOptions.nonPersonalFields`, plugin-api 1.127.0); the kernel's
-privacy guard never reads it as an effect. This package does not declare the
-proposal itself and `OdooCrmTool` carries none; the columns above are what a
-consumer plugin may declare for these tools. As long as none is declared, the
-entries are typed as described below. With a declaration, the operator takes
-the proposal over on **Privacy → Fields** for the plugin in one step (accept: one
-scoped entry `<tool>:-/<column>` per listed field, one audit row each naming
-the plugin, undoable while it is the latest batch). Skipped with a reason:
-fields rated `personal`, fields a name detector flagged (`detector_hit`: confirm
-those one by one), fields the setting already covers, fields an admin decided on
-before. A column that a later plugin version no longer declares keeps its
-entry and shows `declaration_withdrawn` until the operator confirms or reverts
-it. A column that is only a *proposal* stays masked until then, so the model
-cannot read its own refusal codes before the take-over. On an older kernel,
-or without a declaration, the entries are typed into `non_personal_fields` and
-confirmed on the page, as a transition. The note text `odoo_crm_execute:mail.message/body` is not part of
-a take-over: it needs the explicit release above.
+The consumer plugin passes `nonPersonalFields` to `ctx.tools.register`
+(`ToolRegistrationOptions.nonPersonalFields`, plugin-api 1.127.0, kernel
+v0.289.0). This package only carries the list on the tool, so its own
+`compat.core` is unchanged; a consumer that does not pass it on registers the
+tools as before. The kernel's privacy guard never reads the list as an effect:
+a proposed column stays masked, and the model cannot read its own refusal
+codes, until the operator takes the proposal over on **Privacy → Fields** for
+the registering plugin in one step (accept: one scoped entry
+`<tool>:-/<column>` per listed field, one audit row each naming the plugin,
+undoable while it is the latest batch). Skipped with a reason: fields rated
+`personal`, fields a name detector flagged (`detector_hit`: confirm those one
+by one), fields the setting already covers, fields an admin decided on before.
+A column that a later plugin version no longer declares keeps its entry and
+shows `declaration_withdrawn` until the operator confirms or reverts it.
+
+A take-over covers only columns the page lists: the tool has returned the
+column while it was masked, and the classification has run since (on plugin
+activation, every six hours, or on demand). `code` and `message` come with a
+refusal only, so they are listed after the tool's first refusal and may need a
+second take-over.
+
+On an older kernel, or while the consumer plugin does not pass the list on, the
+operator types the entries of the table (`<tool>:-/<column>`) into
+`non_personal_fields`, as a transition. They apply from the next turn and need
+no confirmation on the page; a column cleared this way before the page listed
+it stays off the page. Entries typed before stay in force. To replace them by
+an audited take-over, remove them, let the tools return the columns masked, let
+the classification run and take the proposal over. Entries for `odoo_host` and `database` of
+`odoo_crm_confirm` and for `status`, `operation`, `odoo_host`, `database`,
+`fixed_*` and `next_step` of the two propose tools match nothing and can be
+removed. Remove an entry for `wert` set by hand as well: title, description and note text appear in `wert` with real names once the kernel has restored the surrogates, and ADR 0429 releases only `odoo_crm_execute:mail.message/body`. The note text
+`odoo_crm_execute:mail.message/body` is not part of a take-over: it needs the
+explicit release below.
 
 **"Erfasst für" (`recorded_for`).** The display name the channel stated for the
 turn (`callerUserRef.displayName`; Teams states it), with line breaks and

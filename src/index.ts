@@ -95,7 +95,7 @@ export type { OdooAgentToolkit } from './agentToolkit.js';
 // plugin (`idaria-agent-odoo-crm`) and the guard, for tests and operators.
 export { buildOdooCrmToolkit, isSameOdooDatabase } from './crm/crmToolkit.js';
 export type { OdooCrmAgentToolkit } from './crm/crmToolkit.js';
-export { createCrmWriteTools, CRM_TOOL_NAMES } from './crm/crmTools.js';
+export { createCrmWriteTools, CRM_NON_PERSONAL_FIELDS, CRM_TOOL_NAMES } from './crm/crmTools.js';
 export type { CrmLiveSettings, CrmToolDeps, CrmWriteConnection, OdooCrmTool } from './crm/crmTools.js';
 export { CrmDraftStore, CRM_DRAFT_TTL_MS, CRM_DRAFT_MAX_OPEN } from './crm/crmDrafts.js';
 export type { CrmDraft } from './crm/crmDrafts.js';

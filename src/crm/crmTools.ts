@@ -15,10 +15,12 @@
  * shield masks whole columns (privacy-guard v4 `declaredPii.ts`), never one
  * cell, so a person's value and an Odoo name (customer, person it is recorded
  * for, duplicate titles, the lead's name) stand in `name`, the one declared
- * column; labels and plugin-made values stand in `feld` and `wert`, which an
- * operator can mark non-personal (`<tool>:-/feld`, `<tool>:-/wert`). Every
- * other value in `wert` is one the model passed in itself (title, revenue,
- * date, description, note text). A duplicate is one row: id, stage and
+ * column; labels stand in `feld`, plugin-made values in `wert`. Every other
+ * value in `wert` is one the model passed in itself, after the kernel
+ * restored surrogates, so it can hold real names (title, revenue, date,
+ * description, note text). `feld` is proposed as not personal (ADR 0430,
+ * {@link CRM_NON_PERSONAL_FIELDS}); `wert` is not, because of its free text.
+ * A duplicate is one row: id, stage and
  * revenue in `wert`, its title and customer in `name`. Refusals stay one
  * object `{ ok: false, code, message }`; the write result of confirm stays
  * one flat row. A many2one value is its name, never an `[id, name]` pair
@@ -59,6 +61,11 @@ export interface OdooCrmTool extends LocalSubAgentTool {
   handle(input: unknown, context?: NativeToolCallContext): Promise<string>;
   /** Pass to `ctx.tools.register` (ADR 0421 §5): set on `odoo_crm_confirm`. */
   readonly writeCapabilities?: readonly WriteCapability[];
+  /**
+   * Pass to `ctx.tools.register` (ADR 0430, plugin-api 1.127.0): the result
+   * columns proposed as not personal. A proposal only; the operator decides.
+   */
+  readonly nonPersonalFields?: readonly string[];
 }
 
 /** Live settings, read again for every check (ADR 0421 §5, §7). */
@@ -187,6 +194,22 @@ interface PreviewRow {
 /** The propose tools' declared PII: the `name` column of the field list. */
 const PREVIEW_PII: readonly ToolPIIField[] = [namePii('[].name')];
 
+/** The columns of a refusal (`refusal`): a stable code and its fixed sentence. */
+const REFUSAL_COLUMNS = ['code', 'message'] as const;
+
+/**
+ * The columns each write tool proposes as not personal (ADR 0430). Only
+ * columns whose every value is a constant of this plugin. Never one that can
+ * hold Odoo data or text somebody wrote: not `wert` (title, description and
+ * note text stand there), not `name`, `description`, `note_text`, `lead_name`.
+ */
+export const CRM_NON_PERSONAL_FIELDS = {
+  [CRM_TOOL_NAMES.proposeOpportunity]: ['feld', ...REFUSAL_COLUMNS],
+  [CRM_TOOL_NAMES.proposeNote]: ['feld', ...REFUSAL_COLUMNS],
+  [CRM_TOOL_NAMES.confirm]: ['status', 'operation', 'record_model', ...REFUSAL_COLUMNS],
+  [CRM_TOOL_NAMES.discard]: ['status', ...REFUSAL_COLUMNS],
+} as const satisfies Record<string, readonly string[]>;
+
 /** The class of an error for the log, never its message (ADR 0421 §6). */
 function errorClass(err: unknown): string {
   if (err instanceof CrmWriteError) return `${err.code}: ${err.detail}`;
@@ -268,6 +291,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       },
     },
     piiFields: PREVIEW_PII,
+    nonPersonalFields: CRM_NON_PERSONAL_FIELDS[CRM_TOOL_NAMES.proposeOpportunity],
     async handle(input, context) {
       const op = 'create_opportunity';
       const parsed = ProposeOpportunityInput.safeParse(input);
@@ -342,6 +366,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       },
     },
     piiFields: PREVIEW_PII,
+    nonPersonalFields: CRM_NON_PERSONAL_FIELDS[CRM_TOOL_NAMES.proposeNote],
     async handle(input, context) {
       const op = 'post_note';
       const parsed = ProposeNoteInput.safeParse(input);
@@ -395,6 +420,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       { dataClass: 'odoo.mail.message', operation: 'create' },
     ],
     piiFields: [m2oPii('partner'), namePii('lead_partner'), namePii('recorded_for')],
+    nonPersonalFields: CRM_NON_PERSONAL_FIELDS[CRM_TOOL_NAMES.confirm],
     async handle(input, context) {
       if (!NoArguments.safeParse(input ?? {}).success) return refusal('invalid_input');
       const resolved = resolveCrmCall(deps.turns, context);
@@ -486,6 +512,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
         'Drop the open CRM proposal of the person in this conversation without writing anything. Takes no arguments.',
       input_schema: { type: 'object', properties: {}, required: [] },
     },
+    nonPersonalFields: CRM_NON_PERSONAL_FIELDS[CRM_TOOL_NAMES.discard],
     async handle(input, context) {
       if (!NoArguments.safeParse(input ?? {}).success) return refusal('invalid_input');
       const resolved = resolveCrmCall(deps.turns, context);
