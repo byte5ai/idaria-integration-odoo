@@ -1,5 +1,5 @@
 import type { OdooClient } from './odooClient.js';
-import type { EntityRefBus } from './kernel-types.js';
+import type { EntityRef, EntityRefBus } from './kernel-types.js';
 import { extractOdooEntityRefs } from './odooEntityExtractor.js';
 import { isCacheable, type OdooResponseCache } from './odooResponseCache.js';
 import { EXCLUDING_MODELS, type AccountingFilter, type PinTerm } from './accountingExclusions.js';
@@ -264,8 +264,9 @@ export interface OdooExecuteArgs {
 
 /**
  * Validates a request against the scope's whitelists + HR red-line rules and
- * runs it. Publishes EntityRefs on success. Used by both the sub-agent
- * toolkit and (historically) the HTTP proxy route — single source of truth.
+ * runs it. Publishes EntityRefs on success (none for the HR scope or
+ * `mail.message`, see `entityRefsOf`). Used by both the sub-agent toolkit
+ * and (historically) the HTTP proxy route — single source of truth.
  */
 export async function executeOdoo(
   args: OdooExecuteArgs,
@@ -392,12 +393,21 @@ export async function executeOdoo(
   if (args.scope === 'crm' && (args.method === 'search_read' || args.method === 'read')) {
     result = await readableCrmRecords(args.model, result, deps, args.withIds);
   }
-  // A message is no entity of the knowledge graph: its chatter stays out.
-  const refs = args.model === 'mail.message' ? [] : extractOdooEntityRefs(args.model, args.method, result);
-  for (const ref of refs) {
+  for (const ref of entityRefsOf(args, result)) {
     deps.entityRefBus.publish(ref);
   }
   return { ok: true, result };
+}
+
+/**
+ * The entity refs a checked read publishes to the shared knowledge graph.
+ * HR-scope reads publish none: the graph is not partitioned by access scope,
+ * so a ref would carry an HR record's name past `hr.records` (ADR 0424,
+ * ADR 0440). A message is no entity of the graph either: its chatter stays out.
+ */
+function entityRefsOf(args: Pick<OdooExecuteArgs, 'scope' | 'model' | 'method'>, result: unknown): EntityRef[] {
+  if (args.scope === 'hr' || args.model === 'mail.message') return [];
+  return extractOdooEntityRefs(args.model, args.method, result);
 }
 
 /** The `fields_get` attributes the schema reads; one cache line for every reader. */

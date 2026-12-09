@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.3
+
+Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
+
+### HR-scope reads leave no entity refs in the knowledge graph (#33, #34; ADR 0424, ADR 0440)
+
+- Reads in the HR scope (`odoo.agentToolkit.hr`, `odoo.executeTool.hr`, used by `@idaria/agent-odoo-hr` behind `hr.records`) no longer publish entity refs. Before, a `search`, `read` or `search_read` there added an `OdooEntity` node for each record (with its id; for `read` and `search_read` also its name) and a `CAPTURED` edge from the turn to the shared knowledge graph, which is not partitioned by access scope.
+- The rule covers the whole HR scope, not only single models: every model in it holds HR records. A cached HR answer publishes none either. The directory data the entity sync writes for employees and departments (ADR 0440 point 6) is unchanged, and so are entity refs from the accounting and CRM scopes.
+- Nodes and edges that HR-scope reads wrote before 0.9.3 stay until they are removed, per instance. Remove the `odoo` nodes of HR models other than `hr.employee` and `hr.department`, and every `CAPTURED` edge from a turn to a node of an HR model. Where the entity sync is on, keep the `hr.employee` and `hr.department` nodes: the sync writes the same nodes. Where it is off, remove them as well. This is not the cleanup step of the 0.9.0 rollout, which removed synced accounts, journals and contacts.
+
 ## 0.9.2
 
 Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
