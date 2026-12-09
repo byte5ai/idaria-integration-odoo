@@ -25,6 +25,7 @@ const ExecuteInputSchema = z.object({
   method: z.enum([...ALLOWED_METHODS] as [string, ...string[]]),
   positional_args: z.array(z.unknown()).default([]),
   kwargs: z.record(z.unknown()).default({}),
+  with_ids: z.boolean().optional(),
 });
 
 const MAX_OUTPUT_CHARS = 60_000;
@@ -206,7 +207,7 @@ export function createOdooExecuteTool(
           ? 'HR red-line fields (wages, tax IDs, bank details, private contact info, emergency contacts) are blocked server-side and will be rejected if requested or stripped from responses.'
           : '',
         scope === 'crm'
-          ? 'Results of search_read and read are made readable: a many2one field holds the display name, its record id is in `<field>_id` (`partner_id: "Azure Interior"`, `partner_id_id: 14`). Filter with the field itself and that id (`["partner_id", "=", 14]`); the `_id` column exists only in results, never name it in a domain or in `fields`. An unset field is null (a boolean field stays false); note texts and other HTML fields are plain text.'
+          ? 'Results of search_read and read are made readable: a many2one field holds the display name, its record id is in `<field>_id` (`partner_id: "Azure Interior"`, `partner_id_id: 14`). Filter with the field itself and that id (`["partner_id", "=", 14]`); the `_id` column exists only in results, never name it in a domain or in `fields`. When the result is shown as a table (`deliver_data`), pass `with_ids: false`: the table then has one column per field with the name only, no `_id` columns. An unset field is null (a boolean field stays false); note texts and other HTML fields are plain text.'
           : '',
         scope === 'crm'
           ? '`res.users` is readable for its name only: name `fields` from id, name, display_name; other fields, `read_group` and reads without `fields` are rejected. Opportunities are `crm.lead` records with `type = opportunity`.'
@@ -235,6 +236,15 @@ export function createOdooExecuteTool(
             description:
               "Odoo execute_kw kwargs — typically `{fields: [...], limit: N, order: '...'}`.",
           },
+          ...(scope === 'crm'
+            ? {
+                with_ids: {
+                  type: 'boolean',
+                  description:
+                    'search_read and read only. false: many2one fields hold the name only, without their `<field>_id` column (use it for a table shown with deliver_data). Default true.',
+                },
+              }
+            : {}),
         },
         required: ['model', 'method'],
       },
@@ -246,7 +256,7 @@ export function createOdooExecuteTool(
           .map((i) => `${i.path.join('.')}: ${i.message}`)
           .join('; ')}`;
       }
-      const { model, method, positional_args, kwargs } = parsed.data;
+      const { model, method, positional_args, kwargs, with_ids } = parsed.data;
       try {
         const outcome = await executeOdoo(
           {
@@ -255,6 +265,7 @@ export function createOdooExecuteTool(
             method,
             positionalArgs: positional_args,
             kwargs: kwargs as Record<string, unknown>,
+            withIds: with_ids,
           },
           deps,
         );
