@@ -149,7 +149,7 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
   ],
   // integration-odoo 0.9.0 — `crm.lead` is a person model in the kernel's
   // catalogue (ADR 0091). E-mail and phone are always personal; stage,
-  // revenue and probability are left to the operator's `non_personal_fields`.
+  // revenue and probability are left to the administrator's `non_personal_fields`.
   crm: [
     odooCrmM2oPii('partner_id'),
     odooCrmM2oPii('user_id'),
@@ -178,9 +178,9 @@ const PII_FIELDS_BY_SCOPE: Record<OdooScope, readonly ToolPIIField[]> = {
     odooScalarPii('email_cc', 'EMAIL'),
     // mail.message (E2E finding B3): who wrote a note. The note text
     // (`body`) is deliberately NOT declared (Marcel, 2026-12-08, ADR 0429):
-    // a declared field is masked whatever the operator says, and the CRM
+    // a declared field is masked whatever the administrator says, and the CRM
     // agent has to read and summarise notes. It reaches the model only after
-    // the operator lists `odoo_crm_execute:mail.message/body` in the privacy
+    // the administrator lists `odoo_crm_execute:mail.message/body` in the privacy
     // guard's `non_personal_fields`; the identity detector still masks it.
     odooCrmM2oPii('author_id'),
     odooCrmM2oPii('create_uid'),
@@ -222,11 +222,11 @@ export function odooPiiFieldsUnder(
 }
 
 /**
- * Builds the single `odoo_execute` tool for a sub-agent. The tool is
- * scope-locked at construction time — the accounting sub-agent can't
+ * Builds the single `odoo_execute` tool for a helper. The tool is
+ * scope-locked at construction time — the accounting helper can't
  * accidentally query HR models and vice versa. Output is serialised as
  * compact JSON and bounded in size so a runaway `search_read` with no
- * `limit` doesn't swamp the sub-agent's context.
+ * `limit` doesn't swamp the helper's context.
  */
 export function createOdooExecuteTool(
   scope: OdooScope,
@@ -338,7 +338,7 @@ export function createOdooExecuteTool(
         }
         return boundedResultJson(outcome.result, MAX_OUTPUT_CHARS);
       } catch (err) {
-        // Surface network + upstream errors to the sub-agent so it can decide
+        // Surface network + upstream errors to the helper so it can decide
         // whether to retry or report to the user — instead of bubbling up
         // through the whole stack as a thrown exception.
         if (err instanceof OdooClientError) {

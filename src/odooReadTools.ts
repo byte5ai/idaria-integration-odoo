@@ -1,18 +1,18 @@
 /**
- * Generic read-only Odoo native tools — the orchestrator-level counterpart to
- * the scope-locked `odoo_execute` sub-agent tool.
+ * Generic read-only Odoo native tools — the agent-level counterpart to
+ * the scope-locked `odoo_execute` helper tool.
  *
  * Mirrors the Dynamics-365 integration's `dynamics_query` / `dynamics_describe`
- * convention: a small, model-agnostic read surface the top-level orchestrator
- * can call directly, without routing through a domain sub-agent.
+ * convention: a small, model-agnostic read surface the agent
+ * can call directly, without routing through a domain helper.
  *
  *   - `odoo_query`    read records (search_read) from a whitelisted model
  *   - `odoo_describe` discover the schema (fields_get) or list allowed models
  *   - `odoo_version`  report the connected Odoo server version
  *
  * SAFETY: `odoo_query` / `odoo_describe` are config-gated (default OFF) because
- * exposing reads at orchestrator level widens the surface beyond the
- * accounting sub-agent boundary. They read the accounting scope only
+ * exposing reads at agent level widens the surface beyond the
+ * accounting helper boundary. They read the accounting scope only
  * (`GENERIC_READ_SCOPES`): HR models are refused, HR data is read through the
  * HR toolkit alone. When enabled, every call still routes through
  * `executeOdoo`, so the model whitelist, the read-only method whitelist, the
@@ -134,7 +134,7 @@ async function runRead(
  * (issue #22). Too many items: the
  * trailing ones are dropped whole, never cut mid-record, `count` becomes the
  * number kept, `total` the number read and `truncated` is true. Every key
- * beside the items is a protocol key the privacy shield reads as metadata
+ * beside the items is a protocol key the Privacy Shield reads as metadata
  * (`model`, `scope`, `count`, `total`, `truncated`), so the shield still
  * recognises the envelope, takes the items as its rows and applies the
  * declared `records[].…` paths to them. A note in another key would be copied
@@ -189,8 +189,8 @@ const ODOO_QUERY_ITEMS_KEY = 'records';
 /**
  * The person fields of `odoo_query`'s records (issue #22): the declarations of
  * `odoo_execute` in the scopes this tool reads, under `records[]`. Registered
- * with the tool (`ToolRegistrationOptions.piiFields`), so the privacy shield
- * masks them whatever an operator's `non_personal_fields` entry says.
+ * with the tool (`ToolRegistrationOptions.piiFields`), so the Privacy Shield
+ * masks them whatever an administrator's `non_personal_fields` entry says.
  */
 export const ODOO_QUERY_PII_FIELDS: readonly ToolPIIField[] = odooPiiFieldsUnder(
   ODOO_QUERY_ITEMS_KEY,

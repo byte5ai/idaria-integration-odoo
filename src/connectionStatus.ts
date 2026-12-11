@@ -18,19 +18,19 @@ import {
 } from './odooSettings.js';
 
 /**
- * Issue idaria#1453 — operator-visible connection status for the Odoo
+ * Issue idaria#1453 — administrator-visible connection status for the Odoo
  * integration.
  *
  * Two halves:
  *  - `verifyConnection(ctx)` is the optional module export the kernel
  *    (plugin-api >= 1.35.0) calls after every activation and from the
- *    operator's "check now" endpoint. Older hosts never call it.
+ *    administrator's "check now" endpoint. Older hosts never call it.
  *  - `createAuthStatusReporter(status)` is wired into the running client and
  *    reports a key Odoo stops accepting mid-life (revoked or expired upstream)
  *    the first time a real call hits it — the probe only runs at activation.
  *
  * Copy: neither half sets `title`/`detail`. The plugin has no access to the
- * operator's locale, the kernel ships no copy of its own, and the web-ui
+ * administrator's locale, the kernel ships no copy of its own, and the web-ui
  * renders its own localized fallback for a bare `error` state.
  */
 

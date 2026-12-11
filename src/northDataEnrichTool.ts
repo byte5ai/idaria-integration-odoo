@@ -5,13 +5,13 @@ import type {
 } from './companyEnrichment.js';
 
 /**
- * `enrich_company` — native orchestrator tool.
+ * `enrich_company` — native agent-level tool.
  *
  * Provider-agnostic. Delegates to whichever `CompanyEnrichmentProvider` the
- * middleware wires in `index.ts` (OpenRegister active today; NorthData kept
- * as Plan-B). Returns a compact German text summary the orchestrator weaves
+ * kernel wires in `index.ts` (OpenRegister active today; NorthData kept
+ * as Plan-B). Returns a compact German text summary the agent weaves
  * into the user-facing reply, plus — on fuzzy-match ambiguity — a candidate
- * list the orchestrator is instructed to present to the user for choice,
+ * list the agent is instructed to present to the user for choice,
  * never auto-pick (policy D7).
  */
 
@@ -32,7 +32,7 @@ export const NORTHDATA_ENRICH_TOOL_NAME = ENRICH_COMPANY_TOOL_NAME;
 export const enrichCompanyToolSpec = {
   name: ENRICH_COMPANY_TOOL_NAME,
   description:
-    'Hole Handelsregister-Stammdaten + Bonitäts-Signale zu einer deutschen Firma (Quelle: OpenRegister, ggf. andere Provider) und lege sie im Knowledge-Graph ab. Nutze dieses Tool wenn der User nach einer konkreten Firma fragt (Stammdaten, Geschäftsführer, Gesellschafter, Bonität, Insolvenz-Status, Umsatz, Eigenkapital). READ-ONLY gegenüber Odoo — schreibt NICHT zurück, nur in unseren Graphen. Bei mehreren Treffern liefert das Tool eine Kandidatenliste zurück — in dem Fall stelle dem User die Auswahl vor und frage nach (Name+Stadt oder stabile ID), starte NICHT selbst mit einem der Treffer.\n\nInput: mindestens einer der Parameter. `name` ist fuzzy (idealerweise mit `address` = Stadt/Ort). `externalId` ist die stabile Firmen-ID des Providers (z.B. `DE-HRB-F1103-267645` für OpenRegister), falls bereits bekannt — überspringt die fuzzy-Suche.\n\nAusgabe: kurzer DE-Text mit Status, Geschäftsführern (wenn bekannt), Risk-Level + Signalen, neuester Finanzdatenjahr. Bei Mehrdeutigkeit: Kandidatenliste mit Name + Stadt + ID.',
+    'Hole Handelsregister-Stammdaten + Bonitäts-Signale zu einer deutschen Firma (Quelle: OpenRegister, ggf. andere Provider) und lege sie im Wissensgraph ab. Nutze dieses Tool wenn der Nutzer nach einer konkreten Firma fragt (Stammdaten, Geschäftsführer, Gesellschafter, Bonität, Insolvenz-Status, Umsatz, Eigenkapital). READ-ONLY gegenüber Odoo — schreibt NICHT zurück, nur in unseren Graphen. Bei mehreren Treffern liefert das Tool eine Kandidatenliste zurück — in dem Fall stelle dem Nutzer die Auswahl vor und frage nach (Name+Stadt oder stabile ID), starte NICHT selbst mit einem der Treffer.\n\nInput: mindestens einer der Parameter. `name` ist fuzzy (idealerweise mit `address` = Stadt/Ort). `externalId` ist die stabile Firmen-ID des Providers (z.B. `DE-HRB-F1103-267645` für OpenRegister), falls bereits bekannt — überspringt die fuzzy-Suche.\n\nAusgabe: kurzer DE-Text mit Status, Geschäftsführern (wenn bekannt), Risk-Level + Signalen, neuester Finanzdatenjahr. Bei Mehrdeutigkeit: Kandidatenliste mit Name + Stadt + ID.',
   input_schema: {
     type: 'object' as const,
     properties: {
@@ -56,7 +56,7 @@ export const enrichCompanyToolSpec = {
   },
 };
 
-/** Kept for backwards-compat with earlier orchestrator imports. */
+/** Kept for backwards-compat with earlier agent runtime imports. */
 export const northDataEnrichToolSpec = enrichCompanyToolSpec;
 
 export class EnrichCompanyTool {
@@ -95,7 +95,7 @@ function formatOutcome(outcome: EnrichOutcome, durationMs: number): string {
       const header = c.registerNumber
         ? `${c.name} (${[c.legalForm, c.registerCourt, c.registerNumber].filter(Boolean).join(' · ')})`
         : c.name;
-      lines.push(`**${header}** — in Knowledge-Graph gespeichert${outcome.fromCache ? ' (Cache-Treffer, Daten bereits bekannt)' : ''}.`);
+      lines.push(`**${header}** — im Wissensgraph gespeichert${outcome.fromCache ? ' (Cache-Treffer, Daten bereits bekannt)' : ''}.`);
       if (c.status) lines.push(`- Status: ${c.status}`);
       if (c.address) lines.push(`- Adresse: ${c.address}`);
       if (c.vatId) lines.push(`- USt-IdNr.: ${c.vatId}`);
@@ -124,7 +124,7 @@ function formatOutcome(outcome: EnrichOutcome, durationMs: number): string {
     case 'disambiguation': {
       const lines: string[] = [];
       lines.push(
-        `Mehrere Firmen mit dem Namen **"${outcome.query}"** gefunden. Bitte den User um Spezifizierung — NICHT selbst eine auswählen.`,
+        `Mehrere Firmen mit dem Namen **"${outcome.query}"** gefunden. Bitte den Nutzer um Spezifizierung — NICHT selbst eine auswählen.`,
       );
       lines.push('');
       lines.push('Kandidaten:');
@@ -138,13 +138,13 @@ function formatOutcome(outcome: EnrichOutcome, durationMs: number): string {
       });
       lines.push('');
       lines.push(
-        'Bitte den User fragen: "Welche dieser Firmen meinst du? Gib mir den Namen mit Stadt oder die HRB-Nummer." Danach `enrich_company` erneut aufrufen mit präzisierten Parametern.',
+        'Bitte den Nutzer fragen: "Welche dieser Firmen meinst du? Gib mir den Namen mit Stadt oder die HRB-Nummer." Danach `enrich_company` erneut aufrufen mit präzisierten Parametern.',
       );
       return lines.join('\n');
     }
 
     case 'not_found':
-      return `Keine Firma gefunden für "${outcome.query}". Möglicherweise falsch geschrieben oder nicht im NorthData-Bestand. Bitte den User um präzisere Eingabe (ggf. mit Rechtsform + Stadt).`;
+      return `Keine Firma gefunden für "${outcome.query}". Möglicherweise falsch geschrieben oder nicht im NorthData-Bestand. Bitte den Nutzer um präzisere Eingabe (ggf. mit Rechtsform + Stadt).`;
 
     case 'error':
       return `Error: NorthData-Lookup für "${outcome.query}" fehlgeschlagen — ${outcome.message}`;

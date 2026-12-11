@@ -1,5 +1,5 @@
 /**
- * `odoo.agentToolkit.crm@1` (ADR 0421): the tools an agent plugin
+ * `odoo.agentToolkit.crm@1` (ADR 0421): the tools a capability plugin
  * (`idaria-agent-odoo-crm`) registers for the CRM agent.
  *
  * - `odoo_execute`: read-only, CRM scope, over the second connection.

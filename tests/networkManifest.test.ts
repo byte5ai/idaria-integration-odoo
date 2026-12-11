@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 
 // integration-odoo#16 / ADR 0395: the plugin declares its ctx.http budget,
-// names each host once and points private-CA operators to the per-plugin
+// names each host once and points private-CA administrators to the per-plugin
 // TLS trust grant instead of NODE_EXTRA_CA_CERTS.
 describe('manifest network block', () => {
   const manifest = readFileSync(new URL('../manifest.yaml', import.meta.url), 'utf8');

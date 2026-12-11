@@ -2,7 +2,7 @@ schema_version: "1"
 
 identity:
   id: "@idaria/integration-odoo"
-  name: "Odoo Connector"
+  name: "Odoo Integration"
   version: "0.10.0"
   kind: "integration"
   domain: "odoo"
@@ -61,7 +61,7 @@ setup:
       1. **Odoo URL**: your instance, e.g. `https://erp.example.com` or
          `https://yourco.odoo.com` (no trailing slash needed).
       2. **Database** (optional): the Odoo database name (for SaaS instances
-         usually the subdomain part). Leave it empty and the connector uses
+         usually the subdomain part). Leave it empty and the integration uses
          the first database the instance lists at `/web/database/list`. Set
          it when the instance hosts several databases or does not publish its
          database list (`list_db = False`).
@@ -101,7 +101,7 @@ setup:
       1. **Odoo URL**: deine Instanz, z.B. `https://erp.example.com` oder
          `https://deinefirma.odoo.com` (kein trailing slash nötig).
       2. **Datenbank** (optional): Name der Odoo-Datenbank (bei SaaS-Instanzen
-         meist der Subdomain-Teil). Bleibt das Feld leer, nimmt der Connector
+         meist der Subdomain-Teil). Bleibt das Feld leer, nimmt die Integration
          die erste Datenbank, die die Instanz unter `/web/database/list`
          ausgibt. Trag den Namen ein, wenn die Instanz mehrere Datenbanken hat
          oder ihre Datenbankliste nicht herausgibt (`list_db = False`).
@@ -143,7 +143,7 @@ setup:
     - key: "odoo_db"
       type: "string"
       label: "Datenbank-Name (optional)"
-      help: "Name der Odoo-Datenbank — bei SaaS-Instanzen der Subdomain-Teil. Leer lassen: der Connector nimmt die erste Datenbank, die die Instanz unter /web/database/list ausgibt. Eintragen, wenn die Instanz mehrere Datenbanken hat oder die Liste gesperrt ist (list_db = False)."
+      help: "Name der Odoo-Datenbank — bei SaaS-Instanzen der Subdomain-Teil. Leer lassen: die Integration nimmt die erste Datenbank, die die Instanz unter /web/database/list ausgibt. Eintragen, wenn die Instanz mehrere Datenbanken hat oder die Liste gesperrt ist (list_db = False)."
       required: false
     - key: "odoo_login"
       type: "string"
@@ -164,7 +164,7 @@ setup:
     - key: "odoo_insecure_tls"
       type: "boolean"
       label: "TLS-Verifizierung deaktivieren (stillgelegt)"
-      help: "Stillgelegt seit 0.7.0, ohne Wirkung; das Feld entfällt im nächsten Release (integration-odoo#16). Alle Odoo-Requests laufen über ctx.http mit TLS-Prüfung. Für ein Odoo mit privatem CA- oder selbstsigniertem Zertifikat: in der Operator-UI bei diesem Plugin unter Berechtigungen → „TLS-Vertrauen“ den Odoo-Host wählen und das CA-Zertifikat (PEM) hinterlegen (ADR 0395). Die Prüfung bleibt an; NODE_EXTRA_CA_CERTS für den ganzen Kernel ist dafür nicht mehr nötig."
+      help: "Stillgelegt seit 0.7.0, ohne Wirkung; das Feld entfällt im nächsten Release (integration-odoo#16). Alle Odoo-Requests laufen über ctx.http mit TLS-Prüfung. Für ein Odoo mit privatem CA- oder selbstsigniertem Zertifikat: in der Admin-UI bei diesem Plugin unter Berechtigungen → „TLS-Vertrauen“ den Odoo-Host wählen und das CA-Zertifikat (PEM) hinterlegen (ADR 0395). Die Prüfung bleibt an; NODE_EXTRA_CA_CERTS für den ganzen Kernel ist dafür nicht mehr nötig."
       required: false
       default: false
 
@@ -206,12 +206,12 @@ setup:
       required: false
 
     # ------------------------------------------------------------------
-    # Generic read-only orchestrator tools (odoo_query / odoo_describe)
+    # Generic read-only agent-level tools (odoo_query / odoo_describe)
     # ------------------------------------------------------------------
     - key: "odoo_generic_read_enabled"
       type: "boolean"
       label: "Generische Odoo-Read-Tools aktivieren"
-      help: "Registriert die orchestrator-weiten Tools `odoo_query` (search_read) und `odoo_describe` (Schema). Sie lesen die Accounting-Modelle (model-auto-routing), strikt read-only; HR-Modelle lesen sie nicht, HR-Daten gibt es nur über die Odoo-HR-Tools. Default aus — ohne Aktivierung läuft Odoo-Zugriff nur über die Sub-Agents. Das `odoo_version`-Tool ist unabhängig davon immer aktiv."
+      help: "Registriert die generischen Tools `odoo_query` (search_read) und `odoo_describe` (Schema). Sie lesen die Accounting-Modelle (model-auto-routing), strikt read-only; HR-Modelle lesen sie nicht, HR-Daten gibt es nur über die Odoo-HR-Tools. Default aus — ohne Aktivierung läuft Odoo-Zugriff nur über die Tools der Odoo-Fähigkeits-Plugins. Das `odoo_version`-Tool ist unabhängig davon immer aktiv."
       required: false
       default: false
 
@@ -235,7 +235,7 @@ setup:
     - key: "odoo_entity_sync_enabled"
       type: "boolean"
       label: "Entity-Sync aktivieren"
-      help: "Registriert einen Background-Job, der res.partner / hr.employee / hr.department / account.journal periodisch in den Knowledge-Graph spiegelt. Der Job nutzt höchstens 40 der 120 ctx.http-Requests pro Minute, die das Plugin hat (permissions.network.rate_limit_per_minute); der Rest bleibt für Chat-Tools, Konsumenten-Plugins und das Schema-Seeding frei."
+      help: "Registriert einen Background-Job, der res.partner / hr.employee / hr.department / account.journal periodisch in den Wissensgraph spiegelt. Der Job nutzt höchstens 40 der 120 ctx.http-Requests pro Minute, die das Plugin hat (permissions.network.rate_limit_per_minute); der Rest bleibt für Chat-Tools, Konsumenten-Plugins und das Schema-Seeding frei."
       required: false
       default: false
     - key: "odoo_entity_sync_interval_hours"
@@ -339,8 +339,8 @@ setup:
 
 playbook:
   when_to_use: |
-    Wird implizit installiert, wenn ein Odoo-Konsument (Odoo-HR-Sub-Agent,
-    Odoo-Accounting-Sub-Agent, zukünftig weitere) installiert wird —
+    Wird implizit installiert, wenn ein Odoo-Konsument (Odoo-HR-Plugin,
+    Odoo-Accounting-Plugin, zukünftig weitere) installiert wird —
     oder automatisch bei Boot, wenn ODOO_URL/ODOO_LOGIN/ODOO_API_KEY (optional
     ODOO_DB) in der .env stehen. Endanwender adressieren dieses Paket nicht direkt —
     es liefert den geteilten Odoo-Client + Response-Cache via
@@ -369,7 +369,7 @@ permissions:
     # hosts listed next to them made `declared.network_hosts` (grants view,
     # TLS trust host picker) name each of them twice.
     outbound:
-      - "$config.odoo_url"                 # operator-entered Odoo host
+      - "$config.odoo_url"                 # administrator-entered Odoo host
       - "$config.openregister_base_url"   # default https://api.openregister.de
       - "$config.northdata_base_url"      # default https://www.northdata.com/_api
       - "$config.odoo_crm_url"            # CRM connection (ADR 0421), optional
@@ -380,7 +380,7 @@ permissions:
     #   40  entity sync (paced, ENTITY_SYNC_REQUESTS_PER_MINUTE)
     # + 30  odoo.schema seeding burst (one fields_get per whitelisted model
     #       + authenticate; cached afterwards)
-    # + 30  CRM sub-agent turns (~3 concurrent turns x ~10 requests:
+    # + 30  CRM agent turns (~3 concurrent turns x ~10 requests:
     #       search_read on crm.lead / res.partner, stage + tag lookups,
     #       create + message_post)
     # + 20  headroom for accounting/HR turns and enrich_company.
@@ -468,7 +468,7 @@ provides:
 # activation the kernel registers each into the agent-builder's
 # serviceTypeRegistry (providedBy is derived from this plugin's id), so a
 # builder-generated agent that declares `external_reads` against `odoo.client`
-# typechecks + resolves at activate-time — no middleware restart.
+# typechecks + resolves at activate-time — no kernel restart.
 # HR records reach `@idaria/agent-odoo-hr` only: every other consumer of
 # `odoo.client` gets a read-only facade over the accounting models (schema of
 # HR models via `fields_get` stays) and its own `odoo.cache`;

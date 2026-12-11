@@ -65,7 +65,7 @@ export interface KnowledgeGraph {
 }
 
 /**
- * The kernel `knowledgeGraph@1` read surface the `query_graph` sub-agent tool
+ * The kernel `knowledgeGraph@1` read surface the `query_graph` helper tool
  * uses (`graphLookupTool.ts`): `findEntities` only. Picked from the plugin-api
  * type (a type-only import, erased in the build), so a signature change in the
  * SDK fails the typecheck instead of drifting silently.

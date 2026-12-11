@@ -125,7 +125,7 @@ describe('query_graph (graph lookup tool)', () => {
     ]);
     // Through the shield's eyes: `people` is the record array, and every
     // column that holds an undeclared prop is a masked one. A declared column
-    // is masked whatever an operator's `non_personal_fields` entry says
+    // is masked whatever an administrator's `non_personal_fields` entry says
     // (ADR 0091), so no entry (`…:hr.employee/otherFields`, `…/mobile`)
     // brings `mobile` out in clear.
     const view = shieldView(JSON.stringify(out), tool.piiFields ?? []);

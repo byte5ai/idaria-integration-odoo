@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Texts use the glossary words
+
+- README, `INTEGRATION.md`, manifest texts and code comments use the words of the binding glossary of 2026-12-08 (`docs/terminology.md` in byte5ai/idaria): administrator, helper, capability plugin, agent, kernel, chat, Privacy Shield, model, Wissensgraph, Nutzer.
+- Visible changes: the plugin's display name is "Odoo Integration" (was "Odoo Connector"); the setup guide and field help say "integration" / "Integration" and "Admin-UI"; the CRM tool descriptions and the refusal `crm_no_open_draft` say "in this chat"; the German texts of `enrich_company` say "Wissensgraph" and "Nutzer". Code names, manifest keys, refusal codes and service names are unchanged.
+
 ## 0.10.0
 
 Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).

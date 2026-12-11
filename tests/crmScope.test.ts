@@ -553,7 +553,7 @@ describe('CRM scope — tools and schema', () => {
     const partner = (tool.piiFields ?? []).find((f) => f.path === '[].partner_id');
     assert.equal(partner?.idPath, '[].partner_id_id');
     assert.equal((tool.piiFields ?? []).some((f) => /\[\d\]$/.test(f.path)), false);
-    // ADR 0429: the note text is not declared, so the operator's
+    // ADR 0429: the note text is not declared, so the administrator's
     // `non_personal_fields` entry can clear it; nothing else named `body`.
     assert.equal((tool.piiFields ?? []).some((f) => f.path.includes('body')), false);
     assert.match(tool.spec.description, /crm scope/);

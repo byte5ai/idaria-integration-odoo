@@ -1,8 +1,8 @@
 /**
- * `query_graph` — the scope-locked knowledge-graph lookup the Odoo sub-agents
+ * `query_graph` — the scope-locked knowledge-graph lookup the Odoo helpers
  * run with.
  *
- * Copied from the idaria core, `middleware/packages/harness-verifier/src/
+ * Copied from the idaria kernel, `middleware/packages/harness-verifier/src/
  * graphLookupTool.ts` (byte5ai/idaria `main` at 7a16f286), so this plugin
  * builds from the SDK packages on npm alone and no longer imports the kernel
  * package `@idaria/verifier` (ADR 0405). The behaviour is unchanged: same tool
@@ -10,18 +10,18 @@
  * kernel export goes away later (byte5ai/idaria#2545); until then the two
  * copies must not drift.
  *
- * Differences to the core file: the graph and the tool are typed with the
+ * Differences to the kernel file: the graph and the tool are typed with the
  * narrow local shapes from `kernel-types.ts`, and (integration-odoo 0.9.0,
  * privacy P1/F3) the tool declares `piiFields`. For that, the records of a
  * person model (`res.partner`, `hr.employee`) come back under `people`
  * instead of `entities`, so their names can be declared as PERSON without
  * masking journal, account or department names, and a node's extra fields are
  * columns of the row (`email`, `workPhone` …) instead of a nested `extras`
- * object: the privacy shield applies a declaration to the columns of the one
+ * object: the Privacy Shield applies a declaration to the columns of the one
  * record array only. Since 0.9.2 (issue #23) only the props listed per model
  * in `GRAPH_LOOKUP_COLUMNS` are columns of their own; every other prop sits in
  * the declared object column `otherFields`, so a prop nobody declared cannot
- * be cleared by an operator entry. At runtime `zod` resolves to the host's
+ * be cleared by an administrator entry. At runtime `zod` resolves to the host's
  * copy (peer dependency).
  */
 
@@ -31,14 +31,14 @@ import type { KnowledgeGraphLookup, LocalSubAgentTool, ToolPIIField } from './ke
 import type { OdooScope } from './odooCore.js';
 
 /**
- * Sub-agent tool that reads stable master-data straight from the graph,
+ * Helper tool that reads stable master-data straight from the graph,
  * without round-tripping to Odoo. Scope-locked at construction time so an
- * HR sub-agent can never query res.partner through it, even if the LLM
+ * HR helper can never query res.partner through it, even if the model
  * tries.
  *
- * Why this is NOT the same as `query_knowledge_graph` (the orchestrator
- * tool): the orchestrator's variant has no scope — it can see the whole
- * graph including other users' sessions. The sub-agent version is locked
+ * Why this is NOT the same as `query_knowledge_graph` (the agent-level
+ * tool): the agent-level variant has no scope — it can see the whole
+ * graph including other users' sessions. The helper version is locked
  * to its domain-relevant models only, to preserve the existing HR red-line
  * / accounting-scope boundaries.
  *
@@ -73,14 +73,14 @@ const PERSON_MODELS: ReadonlySet<string> = new Set(['res.partner', 'hr.employee'
  * not personal (issue #23). Any other prop on a node (one a later sync adds,
  * one another writer puts on an `odoo` node) goes into the one column
  * {@link UNDECLARED_COLUMN}, which is declared: fail closed, it stays masked
- * whatever an operator's `non_personal_fields` entry says. A new prop becomes
+ * whatever an administrator's `non_personal_fields` entry says. A new prop becomes
  * a column of its own only by being listed here, and declared if it can hold
  * a person.
  *
  * Reviewed as not personal on their own (issue #23): partner flags and ranks,
  * an employee's job title and department, journal, account and currency
  * fields. A job title or department next to a masked name can narrow down a
- * person; they stay undeclared so that an operator can release them
+ * person; they stay undeclared so that an administrator can release them
  * (ADR 0091), and are masked by the shield's shape rules until then.
  */
 const GRAPH_LOOKUP_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -112,7 +112,7 @@ const GRAPH_LOOKUP_PII_FIELDS: readonly ToolPIIField[] = [
   { path: 'people[].vat', idPath: 'people[].vat', type: 'ORG' },
   { path: 'entities[].managerName', idPath: 'entities[].managerName', type: 'PERSON' },
   // Issue #23: whatever is not listed in GRAPH_LOOKUP_COLUMNS, masked as one
-  // object column (keyed by the row's id) that no operator entry clears.
+  // object column (keyed by the row's id) that no administrator entry clears.
   { path: `people[].${UNDECLARED_COLUMN}`, idPath: 'people[].id', type: 'PERSON' },
   { path: `entities[].${UNDECLARED_COLUMN}`, idPath: 'entities[].id', type: 'PERSON' },
 ];

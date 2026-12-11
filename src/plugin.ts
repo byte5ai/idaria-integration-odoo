@@ -99,7 +99,7 @@ import { parseWriteHosts } from './crm/crmWriteGuard.js';
  * Required secret (via `ctx.secrets`):
  *   - `odoo_api_key`  rotated via Odoo → Profil → Accountsicherheit
  *
- * Consumers (Odoo-Accounting + Odoo-HR sub-agents, OdooEntitySync in the
+ * Consumers (Odoo-Accounting + Odoo-HR helpers, OdooEntitySync in the
  * kernel) reach the services via
  *   ctx.services.get<OdooClient>('odoo.client')
  *   ctx.services.get<OdooResponseCache>('odoo.cache')
@@ -116,10 +116,10 @@ export const ODOO_CLIENT_SERVICE_NAME = 'odoo.client';
 export const ODOO_CACHE_SERVICE_NAME = 'odoo.cache';
 export const ODOO_ENRICH_SERVICE_NAME = 'odoo.enrich';
 export { ODOO_SCHEMA_SERVICE_NAME };
-// Phase 5B M3+M4: the accounting + HR sub-agents were extracted from the
+// Phase 5B M3+M4: the accounting + HR helpers were extracted from the
 // kernel into their own packages (`@idaria/agent-odoo-accounting`,
 // `@idaria/agent-odoo-hr`) and consume their `odoo_execute` scope-locked
-// tool through these services. Without them published, the sub-agent
+// tool through these services. Without them published, the capability
 // plugins fail to activate with "required service ... not published".
 export const ODOO_EXECUTE_TOOL_ACCOUNTING_SERVICE_NAME =
   'odoo.executeTool.accounting';
@@ -132,13 +132,13 @@ const ENTITY_REF_BUS_SERVICE_NAME = 'entityRefBus';
 const TURN_CONTEXT_SERVICE_NAME = 'turnContext';
 
 /**
- * System-prompt text the orchestrator weaves into Claude's tool-list briefing
+ * System-prompt text the agent runtime weaves into Claude's tool-list briefing
  * whenever `enrich_company` is active. Picked up via the NativeToolRegistry's
- * promptDoc channel (same seam `render_diagram` uses) — the orchestrator no
+ * promptDoc channel (same seam `render_diagram` uses) — the agent runtime no
  * longer carries a hardcoded branch for this tool.
  */
 const ENRICH_COMPANY_PROMPT_DOC =
-  '\n- `enrich_company`: Handelsregister-Stammdaten, Geschäftsführer, Gesellschafter + Bonitäts-Einschätzung (Status, EK-Signale) zu einer konkreten deutschen Firma. Quelle variiert je nach Konfiguration (OpenRegister / NorthData). READ-ONLY; schreibt nur in den Knowledge-Graph, niemals nach Odoo. Bei Mehrdeutigkeit (mehrere Treffer) NICHT selbst eine auswählen — dem User die Kandidatenliste vorlegen und nach Präzisierung (Name+Stadt oder stabile ID) fragen.\n';
+  '\n- `enrich_company`: Handelsregister-Stammdaten, Geschäftsführer, Gesellschafter + Bonitäts-Einschätzung (Status, EK-Signale) zu einer konkreten deutschen Firma. Quelle variiert je nach Konfiguration (OpenRegister / NorthData). READ-ONLY; schreibt nur in den Wissensgraph, niemals nach Odoo. Bei Mehrdeutigkeit (mehrere Treffer) NICHT selbst eine auswählen — dem Nutzer die Kandidatenliste vorlegen und nach Präzisierung (Name+Stadt oder stabile ID) fragen.\n';
 
 const FETCH_LEVELS = ['minimal', 'standard', 'full'] as const;
 
@@ -148,7 +148,7 @@ export interface OdooPluginHandle {
 
 /**
  * idaria#1453 — optional connection probe, called by the kernel (plugin-api
- * >= 1.35.0) after every activation and from the operator-triggered verify
+ * >= 1.35.0) after every activation and from the administrator-triggered verify
  * endpoint. One fresh `common.authenticate`: accepted ⇒ `connected`;
  * `authenticate → false` / HTTP 401 ⇒ `rejected`; anything else ⇒
  * `inconclusive`. Never throws. Older hosts ignore the export.
@@ -223,7 +223,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   });
 
   // Phase 5B M3+M4: publish scope-locked `odoo_execute` LocalSubAgentTools
-  // for the accounting + HR sub-agent plugins. The factory bakes in the
+  // for the accounting + HR capability plugins. The factory bakes in the
   // scope (model + method whitelists) at construction time, so the
   // accounting agent literally cannot reach HR models from its toolkit.
   // entityRefBus is kernel-published; missing it means we're booting
@@ -293,16 +293,16 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
     );
   } else {
     ctx.log(
-      "[odoo] knowledgeGraph absent — '%s' / '%s' NOT published; odoo sub-agents will fail to activate (expected without KG)"
+      "[odoo] knowledgeGraph absent — '%s' / '%s' NOT published; odoo capability plugins will fail to activate (expected without KG)"
         .replace('%s', ODOO_AGENT_TOOLKIT_SERVICE_NAMES.accounting)
         .replace('%s', ODOO_AGENT_TOOLKIT_SERVICE_NAMES.hr),
     );
   }
 
-  // Generic read-only native tools (orchestrator-level). `odoo_version` is
+  // Generic read-only native tools (agent-level). `odoo_version` is
   // always on (metadata-only). `odoo_query` / `odoo_describe` are opt-in via
   // `odoo_generic_read_enabled` — they widen Odoo reads beyond the accounting
-  // sub-agent boundary, route through executeOdoo so the model whitelist
+  // helper boundary, route through executeOdoo so the model whitelist
   // stays in force, and read no HR model (`GENERIC_READ_SCOPES`).
   const readToolDeps = { client, entityRefBus, responseCache: cache, accountingFilter };
   const disposeVersionTool = ctx.tools.register(
@@ -323,7 +323,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
       odooQueryToolSpec,
       createOdooQueryHandler(readToolDeps),
       // Issue #22: the person fields of the records, from the same source as
-      // `odoo_execute`; the shield masks them whatever an operator entry says.
+      // `odoo_execute`; the shield masks them whatever an administrator entry says.
       { promptDoc: ODOO_QUERY_PROMPT_DOC, piiFields: ODOO_QUERY_PII_FIELDS },
     );
     disposeDescribeTool = ctx.tools.register(
@@ -356,7 +356,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
   // --- enrich_company provider + tool ---------------------------------------
   // OpenRegister wins when both providers are enabled; NorthData stays as
   // Plan-B. When neither is enabled, the tool simply stays unregistered —
-  // the orchestrator's native-tool registry drops it from both dispatch and
+  // the agent runtime's native-tool registry drops it from both dispatch and
   // prompt-list automatically. Reaching the kernel-owned KnowledgeGraph via
   // `ctx.services.get('knowledgeGraph')` is a pre-S+8 bridge (kernel pushes
   // itself into ServiceRegistry at boot); once the KG extraction lands, this

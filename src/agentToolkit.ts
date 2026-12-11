@@ -29,7 +29,7 @@ export interface OdooAgentToolkit {
   readonly tools: LocalSubAgentTool[];
 }
 
-/** Service names the Odoo sub-agent plugins consume to obtain their toolkit. */
+/** Service names the Odoo capability plugins consume to obtain their toolkit. */
 export const ODOO_AGENT_TOOLKIT_SERVICE_NAMES: Record<OdooScope, string> = {
   accounting: 'odoo.agentToolkit.accounting',
   hr: 'odoo.agentToolkit.hr',
@@ -40,7 +40,7 @@ export const ODOO_AGENT_TOOLKIT_SERVICE_NAMES: Record<OdooScope, string> = {
 };
 
 /**
- * Build the in-process toolkit a scoped Odoo sub-agent runs with:
+ * Build the in-process toolkit a scoped Odoo helper runs with:
  *   - `query_graph` — the knowledge-graph lookup tool, scope-locked
  *   - `odoo_execute` — the scope-locked read-only Odoo tool (passed in)
  *
