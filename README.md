@@ -40,7 +40,7 @@ its cap 600). The entity sync is paced at 40 of them per minute.
 
 `odoo_insecure_tls` is retired, has no effect and goes away in the next
 release. To reach an Odoo with a private-CA or self-signed certificate, open
-the plugin in the admin UI, section **TLS trust**, choose the Odoo host and
+the plugin in idaria Admin, section **TLS trust**, choose the Odoo host and
 add the CA certificate (PEM) (ADR 0395). Verification stays on;
 `NODE_EXTRA_CA_CERTS` for the whole kernel is no longer needed for this.
 

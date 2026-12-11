@@ -164,7 +164,7 @@ setup:
     - key: "odoo_insecure_tls"
       type: "boolean"
       label: "TLS-Verifizierung deaktivieren (stillgelegt)"
-      help: "Stillgelegt seit 0.7.0, ohne Wirkung; das Feld entfällt im nächsten Release (integration-odoo#16). Alle Odoo-Requests laufen über ctx.http mit TLS-Prüfung. Für ein Odoo mit privatem CA- oder selbstsigniertem Zertifikat: in der Admin-UI bei diesem Plugin unter Berechtigungen → „TLS-Vertrauen“ den Odoo-Host wählen und das CA-Zertifikat (PEM) hinterlegen (ADR 0395). Die Prüfung bleibt an; NODE_EXTRA_CA_CERTS für den ganzen Kernel ist dafür nicht mehr nötig."
+      help: "Stillgelegt seit 0.7.0, ohne Wirkung; das Feld entfällt im nächsten Release (integration-odoo#16). Alle Odoo-Requests laufen über ctx.http mit TLS-Prüfung. Für ein Odoo mit privatem CA- oder selbstsigniertem Zertifikat: in idaria Admin bei diesem Plugin unter Berechtigungen → „TLS-Vertrauen“ den Odoo-Host wählen und das CA-Zertifikat (PEM) hinterlegen (ADR 0395). Die Prüfung bleibt an; NODE_EXTRA_CA_CERTS für den ganzen Kernel ist dafür nicht mehr nötig."
       required: false
       default: false
 

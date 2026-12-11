@@ -195,7 +195,7 @@ describe('verifyConnection (idaria#1453)', () => {
     assert.equal(factoryCalled, false);
   });
 
-  it('never carries administrator-facing copy (the kernel ships none, the web-ui localizes)', async () => {
+  it('never carries administrator-facing copy (the kernel ships none, idaria Admin localizes)', async () => {
     const { ctx } = fakeCtx({ apiKey: 'k' });
     const { fetchImpl } = fakeFetch(authenticateReturns(false));
     const verdict = await verifyOdooConnection(ctx, probeWith(fetchImpl));

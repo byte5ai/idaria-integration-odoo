@@ -30,7 +30,7 @@ import {
  *    the first time a real call hits it — the probe only runs at activation.
  *
  * Copy: neither half sets `title`/`detail`. The plugin has no access to the
- * administrator's locale, the kernel ships no copy of its own, and the web-ui
+ * administrator's locale, the kernel ships no copy of its own, and idaria Admin
  * renders its own localized fallback for a bare `error` state.
  */
 
