@@ -5,7 +5,7 @@ import type { CompanyIngest } from './registryTypes.js';
  *
  * Concrete providers (NorthData, OpenRegister, …) each wrap their own REST
  * API + deterministic mapper and expose this narrow interface. The
- * `enrich_company` tool and the orchestrator wiring in `index.ts` talk to
+ * `enrich_company` tool and the kernel wiring in `index.ts` talk to
  * this interface — not to any particular vendor — so swapping providers is
  * one pointer change, not a rewrite.
  *

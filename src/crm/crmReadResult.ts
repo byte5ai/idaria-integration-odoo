@@ -21,7 +21,7 @@
  *   gives the names only.
  *
  * Every column Odoo returned keeps its name and holds the same field, so the
- * operator's `non_personal_fields` entries (`odoo_crm_execute:crm.lead/stage_id`,
+ * administrator's `non_personal_fields` entries (`odoo_crm_execute:crm.lead/stage_id`,
  * `odoo_crm_execute:mail.message/body`) still match; the declared `piiFields`
  * name the label columns (`odooToolkit.ts`). Accounting and HR results are
  * not touched.

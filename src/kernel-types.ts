@@ -1,7 +1,7 @@
 /**
  * Boundary types duplicated from kernel surfaces this plugin depends on at
  * compile time. Kept deliberately narrow — structural typing lets the real
- * kernel implementations (EntityRefBus, KnowledgeGraph, LocalSubAgentTool)
+ * kernel implementations (EntityRefBus, KnowledgeGraph, LocalHelperTool)
  * satisfy these interfaces without the plugin importing from kernel paths.
  *
  * Only kernel shapes belong here. The company-enrichment payloads are
@@ -65,7 +65,7 @@ export interface KnowledgeGraph {
 }
 
 /**
- * The kernel `knowledgeGraph@1` read surface the `query_graph` sub-agent tool
+ * The kernel `knowledgeGraph@1` read surface the `query_graph` helper tool
  * uses (`graphLookupTool.ts`): `findEntities` only. Picked from the plugin-api
  * type (a type-only import, erased in the build), so a signature change in the
  * SDK fails the typecheck instead of drifting silently.
@@ -73,10 +73,10 @@ export interface KnowledgeGraph {
 export type KnowledgeGraphLookup = Pick<SdkKnowledgeGraph, 'findEntities'>;
 
 // ---------------------------------------------------------------------------
-// LocalSubAgentTool — return shape of odooToolkit factory
+// LocalHelperTool — return shape of odooToolkit factory
 // ---------------------------------------------------------------------------
 
-export interface LocalSubAgentToolSpec {
+export interface LocalHelperToolSpec {
   name: string;
   description: string;
   input_schema: {
@@ -114,12 +114,12 @@ export interface ToolPIIField {
     | 'APIKEY';
 }
 
-export interface LocalSubAgentTool {
-  spec: LocalSubAgentToolSpec;
+export interface LocalHelperTool {
+  spec: LocalHelperToolSpec;
   handle(input: unknown): Promise<string>;
   /**
    * Optional PII field annotations consumed by the harness's
-   * privacy-guard stable-id pre-pass. Absent ⇒ the tool result goes
+   * Privacy Shield stable-id pre-pass. Absent ⇒ the tool result goes
    * straight to the NER detectors as before.
    */
   piiFields?: readonly ToolPIIField[];

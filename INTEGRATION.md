@@ -50,7 +50,7 @@ soon as the integration is activated.
 Published **only** when the second, optional CRM connection is configured
 (`odoo_crm_url`, `odoo_crm_login`, secret `odoo_crm_api_key`; `odoo_crm_db`
 optional). Without it there are no CRM tools; nothing falls back to the main
-connection. The consumer is the agent plugin `idaria-agent-odoo-crm`: it
+connection. The consumer is the capability plugin `idaria-agent-odoo-crm`: it
 registers the tools and brings the instructions, it cannot widen them.
 
 ```typescript
@@ -58,18 +58,18 @@ import type { NativeToolCallContext, WriteCapability } from '@idaria/plugin-api'
 import type { OdooCrmAgentToolkit, OdooCrmTool } from '@idaria/integration-odoo';
 
 interface OdooCrmAgentToolkit {
-  readonly tools: ReadonlyArray<LocalSubAgentTool | OdooCrmTool>;
+  readonly tools: ReadonlyArray<LocalHelperTool | OdooCrmTool>;
   readonly writesOffered: boolean; // the four write tools are in `tools`
 }
 
-interface OdooCrmTool extends LocalSubAgentTool {
+interface OdooCrmTool extends LocalHelperTool {
   // Pass the kernel's call context through unchanged as the 2nd argument.
   handle(input: unknown, context?: NativeToolCallContext): Promise<string>;
   readonly writeCapabilities?: readonly WriteCapability[]; // set on odoo_crm_confirm
   // Columns proposed as not personal (ADR 0430, since 0.10.0): pass to
   // ctx.tools.register (needs plugin-api 1.127.0 in the registering plugin).
   readonly nonPersonalFields?: readonly string[];
-  // piiFields as on every LocalSubAgentTool: pass to ctx.tools.register.
+  // piiFields as on every LocalHelperTool: pass to ctx.tools.register.
 }
 ```
 
@@ -123,9 +123,9 @@ many2one field is one column holding the name (`null` when unset) and no
 keeps the ids for its next query); it is not part of the Odoo request, the
 response cache or the domain checks, and the other scopes do not know it.
 Nothing else moves: the column names are still Odoo's field names, so the
-declared `piiFields` and the operator's `non_personal_fields` entries
+declared `piiFields` and the administrator's `non_personal_fields` entries
 (`odoo_crm_execute:crm.lead/stage_id`, `…:crm.stage/name`, `…:crm.lead/team_id`,
-`…:mail.message/body`) match as before. The kernel's privacy guard (v4) masks
+`…:mail.message/body`) match as before. The kernel's Privacy Shield (v4) masks
 by the declared label column; the `idPath` of the declaration names the id
 column and stays as declared. A readable column head (`Kunde` instead of
 `partner_id`) needs a label mapping in the kernel's table; that is not part
@@ -141,7 +141,7 @@ attachments. Nothing else: no `write`, `unlink`, `action_*`, no
 Odoo; the plugin never creates it (`crm_tag_missing`).
 
 **Draft key and turn rules (§2–§4).** Key = `agentSlug`, `channelType`,
-`conversationId` (empty in a web chat without one), `callerPrincipalId`. The
+`chatId` (empty in a web chat without one), `callerPrincipalId`. The
 call context handed in must equal the one the kernel's `turnContext` service
 states for the turn (`crm_context_mismatch` otherwise); turn id and the
 unattended mark come from `turnContext` only (manifest
@@ -162,7 +162,7 @@ host must differ from the `odoo_url` host (loopback aliases such as `localhost`,
 the plugin was activated with. Requests use `redirect: 'manual'`; a redirect
 answer is a failed write. A sent request is never retried.
 
-**Results.** The privacy shield masks whole columns, never one cell, and
+**Results.** The Privacy Shield masks whole columns, never one cell, and
 applies declared `piiFields` to the columns of a top-level array of rows or of
 one object. A preview is therefore a **field list** (E2E finding B11; one wide
 row was a table of 15 columns, unreadable in a Teams thread): a top-level
@@ -209,16 +209,16 @@ The consumer plugin passes `nonPersonalFields` to `ctx.tools.register`
 (`ToolRegistrationOptions.nonPersonalFields`, plugin-api 1.127.0, kernel
 v0.289.0). This package only carries the list on the tool, so its own
 `compat.core` is unchanged; a consumer that does not pass it on registers the
-tools as before. The kernel's privacy guard never reads the list as an effect:
+tools as before. The kernel's Privacy Shield never reads the list as an effect:
 a proposed column stays masked, and the model cannot read its own refusal
-codes, until the operator takes the proposal over on **Privacy → Fields** for
+codes, until the administrator takes the proposal over on **Privacy → Fields** for
 the registering plugin in one step (accept: one scoped entry
 `<tool>:-/<column>` per listed field, one audit row each naming the plugin,
 undoable while it is the latest batch). Skipped with a reason: fields rated
 `personal`, fields a name detector flagged (`detector_hit`: confirm those one
-by one), fields the setting already covers, fields an admin decided on before.
+by one), fields the setting already covers, fields an administrator decided on before.
 A column that a later plugin version no longer declares keeps its entry and
-shows `declaration_withdrawn` until the operator confirms or reverts it.
+shows `declaration_withdrawn` until the administrator confirms or reverts it.
 
 A take-over covers only columns the page lists: the tool has returned the
 column while it was masked, and the classification has run since (on plugin
@@ -227,7 +227,7 @@ refusal only, so they are listed after the tool's first refusal and may need a
 second take-over.
 
 On an older kernel, or while the consumer plugin does not pass the list on, the
-operator types the entries of the table (`<tool>:-/<column>`) into
+administrator types the entries of the table (`<tool>:-/<column>`) into
 `non_personal_fields`, as a transition. They apply from the next turn and need
 no confirmation on the page; a column cleared this way before the page listed
 it stays off the page. Entries typed before stay in force. To replace them by
@@ -275,7 +275,7 @@ Configuration → Tags).
 
 `crm.lead` is a person model in the kernel's catalogue. E-mail and phone
 fields are annotated as personal on every CRM result. Candidates for the
-operator's `non_personal_fields` (ADR 0091) on `crm.lead`: `stage_id`,
+administrator's `non_personal_fields` (ADR 0091) on `crm.lead`: `stage_id`,
 `expected_revenue`, `probability`, `date_deadline`, `tag_ids`, `team_id`.
 
 #### Note texts (`mail.message.body`, ADR 0429)
@@ -283,10 +283,10 @@ operator's `non_personal_fields` (ADR 0091) on `crm.lead`: `stage_id`,
 The CRM agent may read and summarise the internal log notes on `crm.lead`
 records (opportunities and leads) (decision Marcel, 2026-12-08; ADR 0429). Messages to followers and
 e-mails filed in the chatter are not readable (see the scope above). The plugin therefore does **not** declare
-`body` as PII: a declared field is masked whatever the operator lists. The
-author (`author_id`) stays declared. Without an operator entry the privacy
-shield still masks the note text as free text; to let it through, add this
-line to the privacy guard's setting `non_personal_fields`:
+`body` as PII: a declared field is masked whatever the administrator lists. The
+author (`author_id`) stays declared. Without an administrator entry the Privacy
+Shield still masks the note text as free text; to let it through, add this
+line to the Privacy Shield's setting `non_personal_fields`:
 
 ```
 odoo_crm_execute:mail.message/body
@@ -295,10 +295,10 @@ odoo_crm_execute:mail.message/body
 | Part | Value | Why exactly this |
 |---|---|---|
 | source | `odoo_crm_execute` | the name agent-odoo-crm registers the toolkit's `odoo_execute` under; the shield keys on the registered tool name |
-| scope | `mail.message` | for a tool named `odoo_*` the shield takes the scope from the call's input `model` (privacy guard `scopeOf`) |
+| scope | `mail.message` | for a tool named `odoo_*` the shield takes the scope from the call's input `model` (Privacy Shield `scopeOf`) |
 | field | `body` | the column of the `search_read` rows |
 
-Operator steps depend on the kernel (ADR 0430, ADR 0429).
+Administrator steps depend on the kernel (ADR 0430, ADR 0429).
 
 **Kernel v0.289.0 and later: release on the page, do not type the entry.**
 The kernel's catalogue lists `mail.message` as a person model, so the field
@@ -314,7 +314,7 @@ refused (409 `action_not_allowed`, `overridable: true`). Order matters:
 3. On **Privacy → Fields**, choose **Trotzdem freigeben** (*release anyway*;
    `confirm` with `override: true`) for `body` of `mail.message`, and confirm
    the warning. This one step writes exactly the scoped entry above, records
-   the decision with the basis `operator_override` and the audit row
+   the decision with the basis `admin_override` and the audit row
    `privacy.field_override`, and shows the field as `confirmed`. If the
    field's fingerprint changes later, the page shows a conflict
    (`confirmed_conflict`), which is confirmed again.
@@ -332,11 +332,11 @@ not type the entry.
    shows it as a conflict (`confirmed_conflict`) after step 1. The confirm
    leaves the setting as it is and writes an audit entry
    (`privacy.field_classification`) that names the field, with status
-   `confirmed`. Without step 2 the audit log only records that the privacy
-   guard's configuration changed.
+   `confirmed`. Without step 2 the audit log only records that the Privacy
+   Shield's configuration changed.
 
 Removing the entry (ADR 0429) masks `body` again from the next turn. It is
-**not retroactive**: what was already read stays in the conversation history,
+**not retroactive**: what was already read stays in the chat history,
 in answers already given and in memory.
 
 It clears `body` of this tool and model only: not another tool, not another
@@ -412,7 +412,7 @@ interface OdooExecuteRequest {
 class OdooClientError extends Error {
   readonly status: number;          // upstream HTTP status when known
   readonly upstreamBody?: string;   // truncated upstream body
-  // Set ONLY when Odoo explicitly refused the credentials:
+  // Set ONLY when Odoo explicitly refused the login and API key:
   // "protocol_auth_failure" (authenticate → false) or "http_401".
   // 5xx, timeouts and network errors never carry it.
   readonly authRejection?: "protocol_auth_failure" | "http_401";
@@ -488,7 +488,7 @@ const groups = await odoo.execute({
 - ❌ **`odoo.searchRead(...)` / `odoo.read(...)`** — no such convenience methods.
   Everything goes through `execute({model, method, positionalArgs, kwargs})`.
 - ❌ **Don't construct `OdooClient` yourself** — the integration plugin owns
-  authentication and credential rotation. Always consume via
+  authentication and secret rotation. Always consume via
   `ctx.services.get<OdooClient>('odoo.client')`.
 - ❌ **Don't `getUid()` then call execute manually** — `execute()` calls
   `getUid()` itself and refreshes on session-error. Calling `getUid()` first
@@ -523,7 +523,7 @@ WIP transactions, real-time stock), bypass the cache.
 ## Reference implementations
 
 - `middleware/packages/harness-orchestrator/src/odooSubAgent.ts` — kernel-side
-  Odoo sub-agent, uses `OdooClient` + `OdooResponseCache` heavily.
+  Odoo helper, uses `OdooClient` + `OdooResponseCache` heavily.
 - `middleware/src/plugins/builder/tools/composeFixPrompt.ts` — `enrich_company`
   consumer that reads `odoo.enrich`.
 

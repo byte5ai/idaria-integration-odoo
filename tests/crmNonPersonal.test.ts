@@ -19,7 +19,7 @@ const CRM_URL = 'http://host.docker.internal:8069';
 const CALLER: NativeToolCallContext = {
   agentSlug: 'crm-agent',
   channelType: 'teams',
-  conversationId: 'conv-1',
+  chatId: 'conv-1',
   callerPrincipalId: `user:${MARK}`,
   callerUserRef: { kind: 'teams', id: MARK, displayName: `Person ${MARK}` },
 };

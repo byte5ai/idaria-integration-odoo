@@ -8,7 +8,7 @@
  * so red-line stripping and EntityRef publish still happen on every hit —
  * we only skip the network round-trip, not the safety rails.
  *
- * Not shared across machines. Not persisted. Refresh = middleware restart.
+ * Not shared across machines. Not persisted. Refresh = kernel restart.
  */
 
 export interface OdooResponseCacheOptions {

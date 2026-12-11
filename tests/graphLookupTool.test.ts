@@ -4,7 +4,7 @@ import { buildOdooAgentToolkit, OdooEntitySync } from '@idaria/integration-odoo'
 import { shieldView } from './support/shield.js';
 
 // `query_graph` is a local copy of the kernel's `createGraphLookupTool`
-// (`@idaria/verifier`, ADR 0405). These tests pin the behaviour the copy has
+// (`@idaria/fact-check`, ADR 0405). These tests pin the behaviour the copy has
 // to keep: the scope lock, the per-scope model whitelists and the limit bounds.
 
 interface FindCall {
@@ -108,7 +108,7 @@ describe('query_graph (graph lookup tool)', () => {
     }
     // Journal / account / department names are not declared as persons.
     assert.ok(!declared.includes('entities[].displayName:PERSON'));
-    // Every declaration names one column of the record array (privacy-guard v4).
+    // Every declaration names one column of the record array (Privacy Shield v4).
     for (const field of tool.piiFields ?? []) assert.match(field.path, /^(people|entities)\[\]\.[A-Za-z]+$/);
   });
 
@@ -125,7 +125,7 @@ describe('query_graph (graph lookup tool)', () => {
     ]);
     // Through the shield's eyes: `people` is the record array, and every
     // column that holds an undeclared prop is a masked one. A declared column
-    // is masked whatever an operator's `non_personal_fields` entry says
+    // is masked whatever an administrator's `non_personal_fields` entry says
     // (ADR 0091), so no entry (`…:hr.employee/otherFields`, `…/mobile`)
     // brings `mobile` out in clear.
     const view = shieldView(JSON.stringify(out), tool.piiFields ?? []);

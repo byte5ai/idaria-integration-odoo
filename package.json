@@ -1,6 +1,6 @@
 {
   "name": "@idaria/integration-odoo",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -29,7 +29,7 @@
     "@types/node": "^25.6.0",
     "zod": "^3.25.76",
     "esbuild": "^0.24.0",
-    "@idaria/plugin-api": "1.121.0"
+    "@idaria/plugin-api": "2.0.0"
   },
   "engines": {
     "node": ">=20"

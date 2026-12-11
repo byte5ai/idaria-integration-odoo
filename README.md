@@ -40,12 +40,12 @@ its cap 600). The entity sync is paced at 40 of them per minute.
 
 `odoo_insecure_tls` is retired, has no effect and goes away in the next
 release. To reach an Odoo with a private-CA or self-signed certificate, open
-the plugin in the operator UI, section **TLS trust**, choose the Odoo host and
+the plugin in idaria Admin, section **TLS trust**, choose the Odoo host and
 add the CA certificate (PEM) (ADR 0395). Verification stays on;
 `NODE_EXTRA_CA_CERTS` for the whole kernel is no longer needed for this.
 
-This package is a pure integration layer — no user-facing setup beyond Odoo
-connection credentials (see [`manifest.yaml`](manifest.yaml) for the full
+This package is a pure integration layer — no user-facing setup beyond the Odoo
+connection's login and API key (see [`manifest.yaml`](manifest.yaml) for the full
 field list).
 
 ## Build, typecheck & test
@@ -58,11 +58,11 @@ npm test             # esbuild-transpile tests/ → node --test (needs the build
 npm run package      # out/<id>-<version>.zip
 ```
 
-The build needs no idaria core checkout: `@idaria/plugin-api` comes from npm
+The build needs no idaria kernel checkout: `@idaria/plugin-api` comes from npm
 as an exact devDependency (ADR 0405) and is a **peer dependency** at runtime,
-provided by the idaria host, like `zod`. The `query_graph` sub-agent tool is a
+provided by the idaria host, like `zod`. The `query_graph` helper tool is a
 local copy (`src/graphLookupTool.ts`) of the kernel's graph lookup, so the
-plugin no longer depends on `@idaria/verifier`; the tests take their turn id
+plugin no longer depends on `@idaria/fact-check`; the tests take their turn id
 from a local helper (`tests/support/turnContext.ts`) instead of
 `@idaria/orchestrator`.
 

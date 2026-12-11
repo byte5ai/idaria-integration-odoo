@@ -15,21 +15,21 @@
  *
  *   const toolkit = ctx.services.get<OdooAgentToolkit>('odoo.agentToolkit.hr');
  *
- * The graphLookup tool used to come from the kernel package `@idaria/verifier`;
+ * The graphLookup tool used to come from the kernel package `@idaria/fact-check`;
  * it is now a local copy (`graphLookupTool.ts`, ADR 0405), so neither this
  * integration nor the agent packages depend on a kernel package.
  */
 
 import { createGraphLookupTool } from './graphLookupTool.js';
-import type { KnowledgeGraphLookup, LocalSubAgentTool } from './kernel-types.js';
+import type { KnowledgeGraphLookup, LocalHelperTool } from './kernel-types.js';
 import type { OdooScope } from './odooCore.js';
 
 /** Value shape published under `odoo.agentToolkit.{scope}`. */
 export interface OdooAgentToolkit {
-  readonly tools: LocalSubAgentTool[];
+  readonly tools: LocalHelperTool[];
 }
 
-/** Service names the Odoo sub-agent plugins consume to obtain their toolkit. */
+/** Service names the Odoo capability plugins consume to obtain their toolkit. */
 export const ODOO_AGENT_TOOLKIT_SERVICE_NAMES: Record<OdooScope, string> = {
   accounting: 'odoo.agentToolkit.accounting',
   hr: 'odoo.agentToolkit.hr',
@@ -40,7 +40,7 @@ export const ODOO_AGENT_TOOLKIT_SERVICE_NAMES: Record<OdooScope, string> = {
 };
 
 /**
- * Build the in-process toolkit a scoped Odoo sub-agent runs with:
+ * Build the in-process toolkit a scoped Odoo helper runs with:
  *   - `query_graph` — the knowledge-graph lookup tool, scope-locked
  *   - `odoo_execute` — the scope-locked read-only Odoo tool (passed in)
  *
@@ -49,7 +49,7 @@ export const ODOO_AGENT_TOOLKIT_SERVICE_NAMES: Record<OdooScope, string> = {
  */
 export function buildOdooAgentToolkit(
   scope: Exclude<OdooScope, 'crm'>,
-  deps: { executeTool: LocalSubAgentTool; graph: KnowledgeGraphLookup },
+  deps: { executeTool: LocalHelperTool; graph: KnowledgeGraphLookup },
 ): OdooAgentToolkit {
   const graphLookup = createGraphLookupTool(scope, { graph: deps.graph });
   return {

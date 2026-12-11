@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Kernel code names (core 2.x)
+
+- Breaking (0.11.0): follows the kernel's glossary code names (byte5ai/idaria#2978). `compat.core` is `>=2.0.0 <3.0`, so this version installs only on idaria core 2.x; a 1.x kernel refuses it. Builds against `@idaria/plugin-api` 2.0.0 (exact devDependency). The toolkit type `LocalSubAgentTool` is `LocalHelperTool`. The CRM tools read the chat from `NativeToolCallContext.chatId` (was `conversationId`); the draft key is built from the same values as before, so open drafts stay reachable. Comments name `@idaria/fact-check` and the Privacy Shield. Tools, services and behaviour are unchanged.
+
+### Texts use the glossary words
+
+- README, `INTEGRATION.md`, manifest texts and code comments use the words of the binding glossary of 2026-12-08 (`docs/terminology.md` in byte5ai/idaria): administrator, helper, capability plugin, agent, kernel, chat, Privacy Shield, model, Wissensgraph, Nutzer, idaria Admin, idaria Hub.
+- Visible changes: the plugin's display name is "Odoo Integration" (was "Odoo Connector"); the setup guide and field help say "integration" / "Integration" and "idaria Admin"; the CRM tool descriptions and the refusal `crm_no_open_draft` say "in this chat"; the German texts of `enrich_company` say "Wissensgraph" and "Nutzer". Code names, manifest keys, refusal codes and service names are unchanged.
+
 ## 0.10.0
 
 Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).

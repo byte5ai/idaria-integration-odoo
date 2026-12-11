@@ -4,7 +4,7 @@ import { INSECURE_TLS_RETIRED_WARNING, odooFetchFromContext } from './odooHttp.j
 import type { OdooClientConfig } from './kernel-types.js';
 
 /**
- * Issue idaria#1453 — the two ways Odoo explicitly refuses our credentials.
+ * Issue idaria#1453 — the two ways Odoo explicitly refuses our login and API key.
  * `protocol_auth_failure`: `common.authenticate` answered something other than
  * a positive uid (Odoo says "wrong key" with `false` over HTTP 200).
  * `http_401`: the endpoint itself answered 401 (e.g. a reverse proxy in front
@@ -19,7 +19,7 @@ export type OdooAuthRejection = Extract<
 export class OdooClientError extends Error {
   public readonly status: number;
   public readonly upstreamBody?: string;
-  /** Set only when Odoo explicitly refused the credentials. */
+  /** Set only when Odoo explicitly refused the login and API key. */
   public readonly authRejection?: OdooAuthRejection;
 
   constructor(
@@ -36,7 +36,7 @@ export class OdooClientError extends Error {
   }
 }
 
-/** The explicit credential refusal carried by `err`, or `undefined`. */
+/** The explicit refusal of login and API key carried by `err`, or `undefined`. */
 export function authRejectionOf(err: unknown): OdooAuthRejection | undefined {
   return err instanceof OdooClientError ? err.authRejection : undefined;
 }
@@ -47,7 +47,7 @@ export function authRejectionOf(err: unknown): OdooAuthRejection | undefined {
  * plugin is running (revoked/expired upstream) without waiting for a chat turn.
  */
 export interface OdooAuthObserver {
-  /** Odoo explicitly refused the credentials on a real call. */
+  /** Odoo explicitly refused the login and API key on a real call. */
   onAuthRejected(cause: OdooAuthRejection): void;
   /** A real, authenticated call succeeded. */
   onAuthAccepted(): void;
@@ -90,7 +90,7 @@ export interface OdooServerVersion {
  */
 export class OdooClient {
   private readonly url: string;
-  /** Set when the operator named a database; otherwise discovered once. */
+  /** Set when the administrator named a database; otherwise discovered once. */
   private readonly configuredDb: string | undefined;
   private readonly login: string;
   private readonly apiKey: string;
@@ -128,7 +128,7 @@ export class OdooClient {
    * Build a client from a PluginContext. Secrets come from the vault, the
    * non-secret fields from the installed-agent registry. Because HR and
    * Accounting both `depends_on` the Odoo integration, their ctx resolves to
-   * the same credentials — a shared client for both is therefore safe.
+   * the same secrets — a shared client for both is therefore safe.
    * Requests go through `ctx.http` (#10).
    */
   static async fromContext(
@@ -195,7 +195,7 @@ export class OdooClient {
       listed = await this.postJsonRpc('/web/database/list', {});
     } catch (err) {
       // Typically `list_db = False` on the server, or a proxy that blocks
-      // `/web/database/*`. Not a credential verdict, and neither an upstream
+      // `/web/database/*`. Not a verdict on login and API key, and neither an upstream
       // body nor a 401 status, so it never reads as an expired session.
       const reason = err instanceof Error ? err.message : String(err);
       const status = err instanceof OdooClientError ? err.status : 502;
@@ -234,7 +234,7 @@ export class OdooClient {
   }
 
   /**
-   * Issue idaria#1453 — ask Odoo whether the credentials are accepted right
+   * Issue idaria#1453 — ask Odoo whether login and API key are accepted right
    * now. Always a fresh `common.authenticate` (never the cached uid), so a key
    * revoked since the last call is noticed. Resolves on acceptance; rejects
    * with an `OdooClientError` otherwise — check `authRejectionOf(err)` to tell
@@ -255,7 +255,7 @@ export class OdooClient {
     if (typeof response !== 'number' || !Number.isInteger(response) || response <= 0) {
       // Odoo answers `false` for a wrong key and for a user missing from the
       // database alike, so a discovered database stays a rejection — but the
-      // message names it, since it may not be the one the operator meant.
+      // message names it, since it may not be the one the administrator meant.
       const dbHint = this.configuredDb
         ? ''
         : ` (database "${db}" is the first one Odoo lists — if the instance has several, set the database name in the setup)`;

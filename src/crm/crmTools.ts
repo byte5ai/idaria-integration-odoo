@@ -11,8 +11,8 @@
  * A preview is a FIELD LIST (E2E finding B11): a top-level array of rows
  * `{ feld, wert, name }`, one row per shown value, in a fixed order. As one
  * wide row it was a table of 15 columns, unreadable in a Teams thread; the
- * privacy shield renders a top-level array of rows as a narrow table. The
- * shield masks whole columns (privacy-guard v4 `declaredPii.ts`), never one
+ * Privacy Shield renders a top-level array of rows as a narrow table. The
+ * shield masks whole columns (Privacy Shield v4 `declaredPii.ts`), never one
  * cell, so a person's value and an Odoo name (customer, person it is recorded
  * for, duplicate titles, the lead's name) stand in `name`, the one declared
  * column; labels stand in `feld`, plugin-made values in `wert`. Every other
@@ -34,7 +34,7 @@
 import type { NativeToolCallContext, WriteCapability } from '@idaria/plugin-api';
 import { z } from 'zod';
 
-import type { LocalSubAgentTool, ToolPIIField } from '../kernel-types.js';
+import type { LocalHelperTool, ToolPIIField } from '../kernel-types.js';
 import { executeOdoo } from '../odooCore.js';
 import type { OdooReadToolDeps } from '../odooReadTools.js';
 import { resolveCrmCall, type CrmCall, type CrmTurnContextSource } from './crmCallContext.js';
@@ -57,13 +57,13 @@ export const CRM_TOOL_NAMES = {
 } as const;
 
 /** A CRM toolkit tool: gets the kernel's call context as second argument. */
-export interface OdooCrmTool extends LocalSubAgentTool {
+export interface OdooCrmTool extends LocalHelperTool {
   handle(input: unknown, context?: NativeToolCallContext): Promise<string>;
   /** Pass to `ctx.tools.register` (ADR 0421 §5): set on `odoo_crm_confirm`. */
   readonly writeCapabilities?: readonly WriteCapability[];
   /**
    * Pass to `ctx.tools.register` (ADR 0430, plugin-api 1.127.0): the result
-   * columns proposed as not personal. A proposal only; the operator decides.
+   * columns proposed as not personal. A proposal only; the administrator decides.
    */
   readonly nonPersonalFields?: readonly string[];
 }
@@ -95,7 +95,7 @@ export interface CrmToolDeps {
   readonly live: () => CrmLiveSettings;
   /** `odoo_crm_url` at activation: the URL the connection's key belongs to. */
   readonly activationCrmUrl: string;
-  /** Credentials of the CRM connection; the write client is built per draft. */
+  /** Login and API key of the CRM connection; the write client is built per draft. */
   readonly writeConnection: CrmWriteConnection;
   readonly log: (msg: string) => void;
   readonly now?: () => number;
@@ -149,7 +149,7 @@ const REFUSALS: Record<string, string> = {
   crm_lead_not_found: 'No CRM record (crm.lead) with this id is readable. Nothing was proposed.',
   crm_tag_missing: `The Odoo tag "${CRM_IDARIA_TAG}" does not exist in the CRM database. An Odoo user has to create it once (CRM → Configuration → Tags). Nothing was written.`,
   crm_read_failed: 'The CRM could not be read for the preview. Nothing was proposed.',
-  crm_no_open_draft: 'There is no open proposal of this person in this conversation. Nothing was written.',
+  crm_no_open_draft: 'There is no open proposal of this person in this chat. Nothing was written.',
   crm_draft_expired: 'The proposal expired (15 minutes) and was dropped. Nothing was written; propose again if it is still wanted.',
   crm_same_turn: 'The person has not answered the preview yet: a proposal cannot be confirmed in the turn that made it. Show the preview and wait for their reply. Nothing was written.',
   crm_target_refused: 'The write target was refused by the guard. Nothing was written.',
@@ -409,7 +409,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
     spec: {
       name: CRM_TOOL_NAMES.confirm,
       description: [
-        'Write the open CRM proposal of the person in this conversation to Odoo, exactly as previewed.',
+        'Write the open CRM proposal of the person in this chat to Odoo, exactly as previewed.',
         'Call it only on an explicit yes from the person who asked, given in a later message after they saw the preview; never on a partial yes or a request to change something (propose again instead). Takes no arguments:',
         'it can only release the draft of the person who is speaking now, never one of somebody else, and not in the turn that proposed it.',
       ].join(' '),
@@ -509,7 +509,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
     spec: {
       name: CRM_TOOL_NAMES.discard,
       description:
-        'Drop the open CRM proposal of the person in this conversation without writing anything. Takes no arguments.',
+        'Drop the open CRM proposal of the person in this chat without writing anything. Takes no arguments.',
       input_schema: { type: 'object', properties: {}, required: [] },
     },
     nonPersonalFields: CRM_NON_PERSONAL_FIELDS[CRM_TOOL_NAMES.discard],
