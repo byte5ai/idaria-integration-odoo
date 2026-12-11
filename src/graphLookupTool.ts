@@ -5,7 +5,7 @@
  * Copied from the idaria kernel, `middleware/packages/harness-verifier/src/
  * graphLookupTool.ts` (byte5ai/idaria `main` at 7a16f286), so this plugin
  * builds from the SDK packages on npm alone and no longer imports the kernel
- * package `@idaria/verifier` (ADR 0405). The behaviour is unchanged: same tool
+ * package `@idaria/fact-check` (then `@idaria/verifier`, ADR 0405). The behaviour is unchanged: same tool
  * name, description, input schema, model whitelists, defaults and answers. The
  * kernel export goes away later (byte5ai/idaria#2545); until then the two
  * copies must not drift.
@@ -27,7 +27,7 @@
 
 import { z } from 'zod';
 
-import type { KnowledgeGraphLookup, LocalSubAgentTool, ToolPIIField } from './kernel-types.js';
+import type { KnowledgeGraphLookup, LocalHelperTool, ToolPIIField } from './kernel-types.js';
 import type { OdooScope } from './odooCore.js';
 
 /**
@@ -126,7 +126,7 @@ const GraphLookupInputSchema = z.object({
 export function createGraphLookupTool(
   scope: OdooScope,
   deps: { graph: KnowledgeGraphLookup },
-): LocalSubAgentTool {
+): LocalHelperTool {
   const allowed = [...GRAPH_LOOKUP_MODELS[scope]].sort();
   return {
     piiFields: GRAPH_LOOKUP_PII_FIELDS,

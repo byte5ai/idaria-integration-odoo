@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 
 /**
  * What the Privacy Shield does with a tool result and its declarations, kept
- * as narrow as the kernel's code (byte5ai/idaria `harness-plugin-privacy-guard`,
+ * as narrow as the kernel's code (byte5ai/idaria `harness-plugin-privacy-shield`,
  * `v4/datasetStore.ts` `expandEnvelope`, `isRecordArray`, `isEnvelopeScalar`
  * and `ENVELOPE_METADATA_KEYS`, `v4/declaredPii.ts` `declaredPiiColumns`): an
  * object with exactly one non-empty array of plain objects and only scalars

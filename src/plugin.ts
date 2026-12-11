@@ -33,7 +33,7 @@ import type {
   EntityRefBus,
   KnowledgeGraph,
   KnowledgeGraphLookup,
-  LocalSubAgentTool,
+  LocalHelperTool,
 } from './kernel-types.js';
 import {
   EnrichCompanyTool,
@@ -222,7 +222,7 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
     },
   });
 
-  // Phase 5B M3+M4: publish scope-locked `odoo_execute` LocalSubAgentTools
+  // Phase 5B M3+M4: publish scope-locked `odoo_execute` LocalHelperTools
   // for the accounting + HR capability plugins. The factory bakes in the
   // scope (model + method whitelists) at construction time, so the
   // accounting agent literally cannot reach HR models from its toolkit.
@@ -258,11 +258,11 @@ export async function activate(ctx: PluginContext): Promise<OdooPluginHandle> {
     entityRefBus,
     responseCache: cache,
   });
-  const disposeAccountingExecute = ctx.services.provide<LocalSubAgentTool>(
+  const disposeAccountingExecute = ctx.services.provide<LocalHelperTool>(
     ODOO_EXECUTE_TOOL_ACCOUNTING_SERVICE_NAME,
     accountingExecuteTool,
   );
-  const disposeHrExecute = ctx.services.provide<LocalSubAgentTool | undefined>(
+  const disposeHrExecute = ctx.services.provide<LocalHelperTool | undefined>(
     ODOO_EXECUTE_TOOL_HR_SERVICE_NAME,
     hrPluginOnlyService(hrExecuteTool),
   );

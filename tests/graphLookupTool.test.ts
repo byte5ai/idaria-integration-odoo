@@ -4,7 +4,7 @@ import { buildOdooAgentToolkit, OdooEntitySync } from '@idaria/integration-odoo'
 import { shieldView } from './support/shield.js';
 
 // `query_graph` is a local copy of the kernel's `createGraphLookupTool`
-// (`@idaria/verifier`, ADR 0405). These tests pin the behaviour the copy has
+// (`@idaria/fact-check`, ADR 0405). These tests pin the behaviour the copy has
 // to keep: the scope lock, the per-scope model whitelists and the limit bounds.
 
 interface FindCall {
@@ -108,7 +108,7 @@ describe('query_graph (graph lookup tool)', () => {
     }
     // Journal / account / department names are not declared as persons.
     assert.ok(!declared.includes('entities[].displayName:PERSON'));
-    // Every declaration names one column of the record array (privacy-guard v4).
+    // Every declaration names one column of the record array (Privacy Shield v4).
     for (const field of tool.piiFields ?? []) assert.match(field.path, /^(people|entities)\[\]\.[A-Za-z]+$/);
   });
 

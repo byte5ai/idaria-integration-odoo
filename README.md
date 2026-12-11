@@ -62,7 +62,7 @@ The build needs no idaria kernel checkout: `@idaria/plugin-api` comes from npm
 as an exact devDependency (ADR 0405) and is a **peer dependency** at runtime,
 provided by the idaria host, like `zod`. The `query_graph` helper tool is a
 local copy (`src/graphLookupTool.ts`) of the kernel's graph lookup, so the
-plugin no longer depends on `@idaria/verifier`; the tests take their turn id
+plugin no longer depends on `@idaria/fact-check`; the tests take their turn id
 from a local helper (`tests/support/turnContext.ts`) instead of
 `@idaria/orchestrator`.
 

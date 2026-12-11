@@ -49,7 +49,7 @@ interface Harness {
 const PERSON_A: NativeToolCallContext = {
   agentSlug: 'chancenbert',
   channelType: 'teams',
-  conversationId: 'conv-1',
+  chatId: 'conv-1',
   callerPrincipalId: 'user:a',
   callerUserRef: { kind: 'teams', id: 'a', displayName: 'Anna Beispiel' },
 };
@@ -562,7 +562,7 @@ describe('who may propose and confirm (ADR 0421 §2–§4)', () => {
 
   it('refuses a consulted web-chat turn without a caller principal', async () => {
     const h = harness();
-    const noCaller: NativeToolCallContext = { agentSlug: 'chancenbert', channelType: 'web', conversationId: 'c' };
+    const noCaller: NativeToolCallContext = { agentSlug: 'chancenbert', channelType: 'web', chatId: 'c' };
     h.turn = { turnId: 't1', toolCall: noCaller };
     assert.equal((await call(h, 'odoo_crm_propose_opportunity', { name: 'X' }, noCaller)).code, 'crm_no_caller');
   });
@@ -610,7 +610,7 @@ describe('"erfasst für" names a person, never a user id (E2E B2)', () => {
     assert.equal(resolved.ok, true);
     return resolved.ok ? resolved.call.recordedFor : '';
   };
-  const base = { agentSlug: 'chancenbert', conversationId: 'c', callerPrincipalId: 'user:dadee598-659f-4e0b-9a43-0123456789ab' };
+  const base = { agentSlug: 'chancenbert', chatId: 'c', callerPrincipalId: 'user:dadee598-659f-4e0b-9a43-0123456789ab' };
 
   it('Teams: the display name the channel stated', () => {
     assert.equal(

@@ -13,7 +13,7 @@ import type { OdooClient } from './odooClient.js';
 import { OdooClientError } from './odooClient.js';
 import type {
   EntityRefBus,
-  LocalSubAgentTool,
+  LocalHelperTool,
   ToolPIIField,
 } from './kernel-types.js';
 import type { OdooResponseCache } from './odooResponseCache.js';
@@ -35,7 +35,7 @@ const MAX_OUTPUT_CHARS = 60_000;
  *
  * Odoo `search_read` / `read` return a top-level array of records;
  * every many2one field is a `[id, label]` tuple. The harness's
- * privacy-guard stable-id pre-pass masks the label (`[1]`) keyed by
+ * Privacy Shield stable-id pre-pass masks the label (`[1]`) keyed by
  * the id (`[0]`), so an employee name is tokenised as a whole unit
  * before it reaches the public LLM and restored — identity-stable,
  * homonym-safe — on the way back. This is what fixes the live
@@ -236,7 +236,7 @@ export function createOdooExecuteTool(
     responseCache?: OdooResponseCache;
     accountingFilter?: AccountingFilter;
   },
-): LocalSubAgentTool {
+): LocalHelperTool {
   const allowedModels = [...ALLOWED_MODELS[scope]].sort().join(', ');
   return {
     piiFields: PII_FIELDS_BY_SCOPE[scope],

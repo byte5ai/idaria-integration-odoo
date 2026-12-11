@@ -12,7 +12,7 @@
  * `{ feld, wert, name }`, one row per shown value, in a fixed order. As one
  * wide row it was a table of 15 columns, unreadable in a Teams thread; the
  * Privacy Shield renders a top-level array of rows as a narrow table. The
- * shield masks whole columns (privacy-guard v4 `declaredPii.ts`), never one
+ * shield masks whole columns (Privacy Shield v4 `declaredPii.ts`), never one
  * cell, so a person's value and an Odoo name (customer, person it is recorded
  * for, duplicate titles, the lead's name) stand in `name`, the one declared
  * column; labels stand in `feld`, plugin-made values in `wert`. Every other
@@ -34,7 +34,7 @@
 import type { NativeToolCallContext, WriteCapability } from '@idaria/plugin-api';
 import { z } from 'zod';
 
-import type { LocalSubAgentTool, ToolPIIField } from '../kernel-types.js';
+import type { LocalHelperTool, ToolPIIField } from '../kernel-types.js';
 import { executeOdoo } from '../odooCore.js';
 import type { OdooReadToolDeps } from '../odooReadTools.js';
 import { resolveCrmCall, type CrmCall, type CrmTurnContextSource } from './crmCallContext.js';
@@ -57,7 +57,7 @@ export const CRM_TOOL_NAMES = {
 } as const;
 
 /** A CRM toolkit tool: gets the kernel's call context as second argument. */
-export interface OdooCrmTool extends LocalSubAgentTool {
+export interface OdooCrmTool extends LocalHelperTool {
   handle(input: unknown, context?: NativeToolCallContext): Promise<string>;
   /** Pass to `ctx.tools.register` (ADR 0421 §5): set on `odoo_crm_confirm`. */
   readonly writeCapabilities?: readonly WriteCapability[];

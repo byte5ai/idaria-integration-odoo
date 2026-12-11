@@ -12,7 +12,7 @@
  * configured (ADR 0421 §6).
  */
 
-import type { EntityRef, EntityRefBus, LocalSubAgentTool } from '../kernel-types.js';
+import type { EntityRef, EntityRefBus, LocalHelperTool } from '../kernel-types.js';
 import { createOdooExecuteTool } from '../odooToolkit.js';
 import type { OdooReadToolDeps } from '../odooReadTools.js';
 import { createCrmWriteTools, type CrmToolDeps, type OdooCrmTool } from './crmTools.js';
@@ -20,7 +20,7 @@ import { checkWriteTarget } from './crmWriteGuard.js';
 
 /** Value published under `odoo.agentToolkit.crm`. */
 export interface OdooCrmAgentToolkit {
-  readonly tools: ReadonlyArray<LocalSubAgentTool | OdooCrmTool>;
+  readonly tools: ReadonlyArray<LocalHelperTool | OdooCrmTool>;
   /** Whether the write tools are part of `tools`. */
   readonly writesOffered: boolean;
 }

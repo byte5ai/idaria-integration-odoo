@@ -58,18 +58,18 @@ import type { NativeToolCallContext, WriteCapability } from '@idaria/plugin-api'
 import type { OdooCrmAgentToolkit, OdooCrmTool } from '@idaria/integration-odoo';
 
 interface OdooCrmAgentToolkit {
-  readonly tools: ReadonlyArray<LocalSubAgentTool | OdooCrmTool>;
+  readonly tools: ReadonlyArray<LocalHelperTool | OdooCrmTool>;
   readonly writesOffered: boolean; // the four write tools are in `tools`
 }
 
-interface OdooCrmTool extends LocalSubAgentTool {
+interface OdooCrmTool extends LocalHelperTool {
   // Pass the kernel's call context through unchanged as the 2nd argument.
   handle(input: unknown, context?: NativeToolCallContext): Promise<string>;
   readonly writeCapabilities?: readonly WriteCapability[]; // set on odoo_crm_confirm
   // Columns proposed as not personal (ADR 0430, since 0.10.0): pass to
   // ctx.tools.register (needs plugin-api 1.127.0 in the registering plugin).
   readonly nonPersonalFields?: readonly string[];
-  // piiFields as on every LocalSubAgentTool: pass to ctx.tools.register.
+  // piiFields as on every LocalHelperTool: pass to ctx.tools.register.
 }
 ```
 
@@ -141,7 +141,7 @@ attachments. Nothing else: no `write`, `unlink`, `action_*`, no
 Odoo; the plugin never creates it (`crm_tag_missing`).
 
 **Draft key and turn rules (§2–§4).** Key = `agentSlug`, `channelType`,
-`conversationId` (empty in a web chat without one), `callerPrincipalId`. The
+`chatId` (empty in a web chat without one), `callerPrincipalId`. The
 call context handed in must equal the one the kernel's `turnContext` service
 states for the turn (`crm_context_mismatch` otherwise); turn id and the
 unattended mark come from `turnContext` only (manifest
@@ -314,7 +314,7 @@ refused (409 `action_not_allowed`, `overridable: true`). Order matters:
 3. On **Privacy → Fields**, choose **Trotzdem freigeben** (*release anyway*;
    `confirm` with `override: true`) for `body` of `mail.message`, and confirm
    the warning. This one step writes exactly the scoped entry above, records
-   the decision with the basis `operator_override` and the audit row
+   the decision with the basis `admin_override` and the audit row
    `privacy.field_override`, and shows the field as `confirmed`. If the
    field's fingerprint changes later, the page shows a conflict
    (`confirmed_conflict`), which is confirmed again.
