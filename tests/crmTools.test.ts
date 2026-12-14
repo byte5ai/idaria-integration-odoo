@@ -376,6 +376,21 @@ describe('propose → confirm (W2 note)', () => {
     assert.ok(!JSON.stringify(h.rpc).includes('mt_comment'));
   });
 
+  it('refused and expired lines carry record and host of a known draft, - otherwise (AUT-53)', async () => {
+    const h = harness();
+    await call(h, 'odoo_crm_propose_note', { lead_id: 77, text: 'Rückruf' });
+    await call(h, 'odoo_crm_confirm', {});
+    h.clock.now += CRM_DRAFT_TTL_MS + 1;
+    nextTurn(h);
+    await call(h, 'odoo_crm_confirm', {});
+    nextTurn(h, PERSON_A, 't3');
+    await call(h, 'odoo_crm_confirm', {});
+    const line = (prefix: string) => h.logs.find((l) => l.includes(prefix)) ?? '';
+    assert.match(line('write refused op=post_note'), /record=crm\.lead\/77 host=host\.docker\.internal code=crm_same_turn$/);
+    assert.match(line('write expired op=post_note'), /record=crm\.lead\/77 host=host\.docker\.internal code=crm_draft_expired$/);
+    assert.match(line('write refused op=confirm'), /record=- host=- code=crm_no_open_draft$/);
+  });
+
   it('the preview is a field list with the names in the name column only', async () => {
     const h = harness();
     const proposed = await call(h, 'odoo_crm_propose_note', { lead_id: 77, text: 'Rückruf' });

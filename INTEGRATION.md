@@ -252,8 +252,10 @@ older or unknown versions.
 
 Refusal: `{ ok: false, code, message }` with a stable `code` and a fixed
 sentence (ADR 0406). The log has one line per proposed, executed, refused,
-expired and discarded write (agent, principal, operation, record id, host) and,
-for a failure, the error class (`odoo.exceptions.AccessError`), never Odoo's
+expired and discarded write (agent, principal, operation, record id, host; a
+refused or expired line carries `record=` and `host=` of the draft where one is
+known and `-` otherwise, and an opportunity has no record id before it is
+written) and, for a failure, the error class (`odoo.exceptions.AccessError`), never Odoo's
 message text, field values or note text.
 
 ### Odoo rights of the CRM user
