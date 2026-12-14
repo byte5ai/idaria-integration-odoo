@@ -15,7 +15,7 @@
  *   `null` in both. A table (`deliver_data`) shows the name instead of the
  *   pair, and the agent keeps the id for the next query. The kernel builds a
  *   table's columns from the JSON keys of the rows (`columnsOf`,
- *   `middleware/src/triggers/dataActions.ts`) and has no label mapping, so
+ *   `kernel/src/triggers/dataActions.ts`) and has no label mapping, so
  *   every `<field>_id` would be a column of its own: a request with
  *   `with_ids: false` ({@link ReadableOptions}) leaves the id columns out and
  *   gives the names only.

@@ -112,7 +112,7 @@ names, not `[id, name]` pairs.
 
 **Tables (`deliver_data`, E2E finding B15).** The kernel builds a table's
 columns from the JSON keys of the rows (`columnsOf` and `toTableData`,
-`middleware/src/triggers/dataActions.ts`): the column head is the key, and a
+`kernel/src/triggers/dataActions.ts`): the column head is the key, and a
 tool cannot hand over labels or hide a column. Every `<field>_id` column would
 therefore show up next to its name column (`partner_id` = name,
 `partner_id_id` = number). `odoo_execute` in the CRM scope takes the optional

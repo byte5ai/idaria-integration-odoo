@@ -15,7 +15,7 @@
  *
  *   const toolkit = ctx.services.get<OdooAgentToolkit>('odoo.agentToolkit.hr');
  *
- * The graphLookup tool used to come from the kernel package `@idaria/fact-check`;
+ * The graphLookup tool used to come from the kernel package `@idaria/fact-check` (then `@idaria/verifier`);
  * it is now a local copy (`graphLookupTool.ts`, ADR 0405), so neither this
  * integration nor the agent packages depend on a kernel package.
  */

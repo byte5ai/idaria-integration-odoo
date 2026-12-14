@@ -4,7 +4,7 @@ import { buildOdooAgentToolkit, OdooEntitySync } from '@idaria/integration-odoo'
 import { shieldView } from './support/shield.js';
 
 // `query_graph` is a local copy of the kernel's `createGraphLookupTool`
-// (`@idaria/fact-check`, ADR 0405). These tests pin the behaviour the copy has
+// (`@idaria/fact-check`, then `@idaria/verifier`, ADR 0405). These tests pin the behaviour the copy has
 // to keep: the scope lock, the per-scope model whitelists and the limit bounds.
 
 interface FindCall {
