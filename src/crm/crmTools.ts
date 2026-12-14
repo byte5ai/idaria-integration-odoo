@@ -235,6 +235,11 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
     );
   };
 
+  /** A refused or expired write: record and host of the draft where known, `-` otherwise (AUT-53). */
+  const logStopped = (outcome: 'refused' | 'expired', op: string, call: CrmCall | undefined, draft: CrmDraft | undefined, code: string): void => {
+    logWrite(outcome, op, call, `${draftTarget(draft)} code=${code}`);
+  };
+
   async function readCrm(
     model: string,
     method: string,
@@ -253,12 +258,12 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
   ): Promise<{ call: CrmCall; target: { host: string; database: string } } | string> {
     const resolved = resolveCrmCall(deps.turns, context);
     if (!resolved.ok) {
-      logWrite('refused', op, undefined, `code=${resolved.code}`);
+      logStopped('refused', op, undefined, undefined, resolved.code);
       return refusal(resolved.code);
     }
     const verdict = checkTarget();
     if (!verdict.ok) {
-      logWrite('refused', op, resolved.call, `code=${verdict.code}`);
+      logStopped('refused', op, resolved.call, undefined, verdict.code);
       return refusal(verdict.code);
     }
     const tags = await readCrm('crm.tag', 'search', [[['name', '=', CRM_IDARIA_TAG]]], { limit: 1 });
@@ -425,30 +430,30 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       if (!NoArguments.safeParse(input ?? {}).success) return refusal('invalid_input');
       const resolved = resolveCrmCall(deps.turns, context);
       if (!resolved.ok) {
-        logWrite('refused', 'confirm', undefined, `code=${resolved.code}`);
+        logStopped('refused', 'confirm', undefined, undefined, resolved.code);
         return refusal(resolved.code);
       }
       const call = resolved.call;
       const seen = deps.drafts.peek(call.key);
       if (seen.state === 'missing') {
-        logWrite('refused', 'confirm', call, 'code=crm_no_open_draft');
+        logStopped('refused', 'confirm', call, undefined, 'crm_no_open_draft');
         return refusal('crm_no_open_draft');
       }
       if (seen.state === 'open' && seen.draft.turnId === call.turnId) {
-        logWrite('refused', opOf(seen.draft), call, 'code=crm_same_turn');
+        logStopped('refused', opOf(seen.draft), call, seen.draft, 'crm_same_turn');
         return refusal('crm_same_turn');
       }
       // Used once: taken out before any request is sent (ADR 0421 §3).
       const taken = deps.drafts.take(call.key);
       if (taken.state !== 'open') {
-        logWrite('expired', opOf(seen.draft), call, 'code=crm_draft_expired');
+        logStopped('expired', opOf(seen.draft), call, seen.draft, 'crm_draft_expired');
         return refusal('crm_draft_expired');
       }
       const draft = taken.draft;
       const op = opOf(draft);
       const verdict = checkTarget();
       if (!verdict.ok) {
-        logWrite('refused', op, call, `code=${verdict.code}`);
+        logStopped('refused', op, call, draft, verdict.code);
         return refusal(verdict.code);
       }
       const client = new CrmWriteClient({ ...deps.writeConnection, checkTarget, db: draft.target.database });
@@ -520,7 +525,7 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
       const taken = deps.drafts.take(resolved.call.key);
       if (taken.state === 'missing') return refusal('crm_no_open_draft');
       if (taken.state === 'expired') {
-        logWrite('expired', opOf(taken.draft), resolved.call, 'code=crm_draft_expired');
+        logStopped('expired', opOf(taken.draft), resolved.call, taken.draft, 'crm_draft_expired');
         return refusal('crm_draft_expired');
       }
       logWrite('discarded', opOf(taken.draft), resolved.call, '');
@@ -529,6 +534,13 @@ export function createCrmWriteTools(deps: CrmToolDeps): OdooCrmTool[] {
   };
 
   return [proposeOpportunity, proposeNote, confirm, discard];
+}
+
+/** `record=` and `host=` of a draft for the log; an opportunity has no record before it is written. */
+function draftTarget(draft: CrmDraft | undefined): string {
+  if (!draft) return 'record=- host=-';
+  const record = draft.kind === 'note' ? `crm.lead/${String(draft.leadId)}` : '-';
+  return `record=${record} host=${draft.target.host}`;
 }
 
 function opOf(draft: CrmDraft): string {

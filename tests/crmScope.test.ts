@@ -521,6 +521,21 @@ describe('CRM scope — tools and schema', () => {
     assert.doesNotMatch(await handler({ model: 'res.partner' }), /model_not_allowed/);
   });
 
+  it('odoo_execute outside the HR scope refuses an HR model with hr_model_not_available and the HR-tools pointer', async () => {
+    for (const scope of ['crm', 'accounting'] as const) {
+      const calls: Call[] = [];
+      const tool = createOdooExecuteTool(scope, { client: stubClient(() => [], calls), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
+      for (const model of ['hr.employee', 'hr.payslip']) {
+        const answer = await tool.handle({ model, method: 'search_read' });
+        assert.match(answer, /^Error: hr_model_not_available — /, `${scope} ${model}`);
+        assert.match(answer, /Use the Odoo HR tools\./);
+        assert.doesNotMatch(answer, /whitelist/);
+      }
+      assert.match(await tool.handle({ model: 'stock.picking', method: 'search_read' }), /^Error: model_not_allowed/);
+      assert.equal(calls.length, 0);
+    }
+  });
+
   it('the CRM odoo_execute annotates contact fields as PII', () => {
     const tool = createOdooExecuteTool('crm', { client: stubClient(() => []), entityRefBus: newBus(), accountingFilter: NO_ACCOUNTING_FILTER });
     const paths = (tool.piiFields ?? []).map((f) => `${f.path}:${f.type ?? 'PERSON'}`);
