@@ -87,7 +87,7 @@ export interface LocalHelperToolSpec {
 }
 
 /**
- * Privacy-Shield v3 (stable-id tokenization) — tool-side PII field
+ * Privacy Shield v3 (stable-id tokenization) — tool-side PII field
  * annotation. Mirror of `@idaria/plugin-api`'s `ToolPIIField`; kept in
  * this kernel-types file so `integration-odoo` stays free of a direct
  * dependency on the harness package, like every other type here.

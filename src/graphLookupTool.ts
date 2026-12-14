@@ -96,7 +96,7 @@ const GRAPH_LOOKUP_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> = {
 const UNDECLARED_COLUMN = 'otherFields';
 
 /**
- * Privacy-shield declarations of the answer, one column each. `people[]`
+ * Privacy Shield declarations of the answer, one column each. `people[]`
  * holds res.partner / hr.employee nodes (entity-sync fields `email`, `vat` /
  * `workEmail`, `workPhone`); `entities[]` holds the rest, where only a
  * department's `managerName` is a person. The value is its own dedup key for
