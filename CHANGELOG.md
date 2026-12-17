@@ -11,6 +11,15 @@
 - README, `INTEGRATION.md`, manifest texts and code comments use the words of the binding glossary of 2026-12-08 (`docs/terminology.md` in byte5ai/idaria): administrator, helper, capability plugin, agent, kernel, chat, Privacy Shield, model, Wissensgraph, Nutzer, idaria Admin, idaria Hub.
 - Visible changes: the plugin's display name is "Odoo Integration" (was "Odoo Connector"); the setup guide and field help say "integration" / "Integration" and "idaria Admin"; the CRM tool descriptions and the refusal `crm_no_open_draft` say "in this chat"; the German texts of `enrich_company` say "Wissensgraph" and "Nutzer". Code names, manifest keys, refusal codes and service names are unchanged.
 
+## 0.10.1
+
+Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).
+
+### Refused and expired CRM writes log record and host; HR models get the HR pointer (idaria#2850, idaria#2866; ADR 0421, ADR 0440)
+
+- A refused or expired CRM write line now carries `record=` and `host=` like an executed one: the lead and the host of the draft where a draft is known (same-turn confirm, expired draft, connection changed after the proposal), `-` otherwise (no open draft, no caller, target refused before a draft exists). An opportunity has no record id before it is written, so its draft logs `record=-` with its host. The `code=` stays last.
+- `odoo_execute` in the accounting and CRM toolkits refuses an HR model (every `hr.*` model and the HR whitelist) with `hr_model_not_available` and a pointer to the Odoo HR tools, like the generic tools and the `odoo.client` facade, instead of `model_not_allowed` with the scope's whitelist. It still refuses before any request; the HR toolkit is unchanged.
+
 ## 0.10.0
 
 Same requirements as 0.9.0 (`compat.core >=1.121.0 <2.0`).

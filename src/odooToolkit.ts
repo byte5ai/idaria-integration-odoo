@@ -5,6 +5,7 @@ import {
   allowedFieldsOf,
   allowedMethodsOf,
   executeOdoo,
+  isHrModel,
   MAIL_MESSAGE_ALLOWED_FIELDS,
   MAIL_MESSAGE_QUERY_FIELDS,
   type OdooScope,
@@ -318,6 +319,11 @@ export function createOdooExecuteTool(
             case 'method_not_allowed':
               return `Error: method_not_allowed — ${outcome.error.method}. Allowed on ${model}: ${[...allowedMethodsOf(model)].join(', ')}.`;
             case 'model_not_allowed':
+              // An HR model outside the HR scope gets the same answer as the
+              // generic tools and the facade: HR data has one way in (ADR 0440).
+              if (scope !== 'hr' && isHrModel(outcome.error.model)) {
+                return `Error: hr_model_not_available — "${outcome.error.model}" holds HR data, which the ${scope} tools do not read. Use the Odoo HR tools.`;
+              }
               return `Error: model_not_allowed — ${outcome.error.model} is not in the ${scope} whitelist (${allowedModels}).`;
             case 'hr_red_line_field':
               return `Error: hr_red_line_field — field \`${outcome.error.field}\` ist server-side gesperrt. Nicht abrufbar.`;
