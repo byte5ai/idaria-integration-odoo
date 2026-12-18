@@ -350,7 +350,7 @@ that result; a manual entry is not removed by the automatic classification
 
 | Residual risk | Bound |
 |---|---|
-| Personal data in internal log notes (names, what a contact said, circumstances) goes to the model | internal log notes only (`mail.mt_note`, `comment`), never messages or e-mails; only of `crm.lead` records the CRM user may read, pinned by id; only after the operator's entry; identity data (e-mail, phone, IBAN, address, ID numbers) keeps the column masked; the agent's instructions name contact data from notes only when the question needs it; Odoo stays the record, memory holds references only |
+| Personal data in internal log notes (names, what a contact said, circumstances) goes to the model | internal log notes only (`mail.mt_note`, `comment`), never messages or e-mails; only of `crm.lead` records the CRM user may read, pinned by id; only after the admin's entry; identity data (e-mail, phone, IBAN, address, ID numbers) keeps the column masked; the agent's instructions name contact data from notes only when the question needs it; Odoo stays the record, memory holds references only |
 
 ## Consumption Pattern
 

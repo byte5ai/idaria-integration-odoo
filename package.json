@@ -29,7 +29,7 @@
     "@types/node": "^25.6.0",
     "zod": "^3.25.76",
     "esbuild": "^0.24.0",
-    "@idaria/plugin-api": "2.0.0"
+    "@idaria/plugin-api": "2.4.0"
   },
   "engines": {
     "node": ">=20"

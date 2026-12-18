@@ -4,7 +4,7 @@
 
 ### Kernel code names (kernel 2.x)
 
-- Breaking (0.11.0): follows the kernel's glossary code names (byte5ai/idaria#2978). `compat.core` is `>=2.0.0 <3.0`, so this version installs only on idaria kernel 2.x; a 1.x kernel refuses it. Builds against `@idaria/plugin-api` 2.0.0 (exact devDependency). The toolkit type `LocalSubAgentTool` is `LocalHelperTool`. The CRM tools read the chat from `NativeToolCallContext.chatId` (was `conversationId`); the draft key is built from the same values as before, so open drafts stay reachable. Comments name `@idaria/fact-check` and the Privacy Shield. Tools, services and behaviour are unchanged.
+- Breaking (0.11.0): follows the kernel's glossary code names (byte5ai/idaria#2978). `compat.core` is `>=2.4.0 <3.0`, so this version installs only on idaria kernel 2.x; a 1.x kernel refuses it. Builds against `@idaria/plugin-api` 2.4.0 (exact devDependency). The toolkit type `LocalSubAgentTool` is `LocalHelperTool`. The CRM tools read the chat from `NativeToolCallContext.chatId` (was `conversationId`); the draft key is built from the same values as before, so open drafts stay reachable. Comments name `@idaria/fact-check` and the Privacy Shield. Tools, services and behaviour are unchanged.
 
 ### Texts use the glossary words
 
