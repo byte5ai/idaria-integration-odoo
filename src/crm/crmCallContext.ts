@@ -39,7 +39,7 @@ export type CrmCallRefusalCode =
   | 'crm_context_mismatch';
 
 export interface CrmCall {
-  /** Draft key: agent, channel type, conversation (may be empty), principal. */
+  /** Draft key: agent, channel type, chat (may be empty), principal. */
   readonly key: string;
   readonly turnId: string;
   readonly agentSlug: string;
@@ -90,7 +90,7 @@ export type CrmCallResolution =
   | { readonly ok: true; readonly call: CrmCall }
   | { readonly ok: false; readonly code: CrmCallRefusalCode };
 
-const KEY_FIELDS = ['agentSlug', 'channelType', 'conversationId', 'callerPrincipalId'] as const;
+const KEY_FIELDS = ['agentSlug', 'channelType', 'chatId', 'callerPrincipalId'] as const;
 
 function nonEmpty(value: string | undefined): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined;
@@ -99,7 +99,7 @@ function nonEmpty(value: string | undefined): string | undefined {
 const CONTEXT_STRING_FIELDS = [
   'agentSlug',
   'channelType',
-  'conversationId',
+  'chatId',
   'inboundEventId',
   'callerPrincipalId',
 ] as const;
@@ -192,13 +192,13 @@ export function resolveCrmCall(
   const callerPrincipalId = nonEmpty(context?.callerPrincipalId);
   if (!agentSlug || !callerPrincipalId) return { ok: false, code: 'crm_no_caller' };
   const channelType = nonEmpty(context?.channelType) ?? '';
-  // A web-chat turn without a conversation id is keyed by agent, channel
+  // A web-chat turn without a chat id is keyed by agent, channel
   // type and person (ADR 0421 §2).
-  const conversationId = nonEmpty(context?.conversationId) ?? '';
+  const chatId = nonEmpty(context?.chatId) ?? '';
   return {
     ok: true,
     call: {
-      key: JSON.stringify([agentSlug, channelType, conversationId, callerPrincipalId]),
+      key: JSON.stringify([agentSlug, channelType, chatId, callerPrincipalId]),
       turnId,
       agentSlug,
       callerPrincipalId,

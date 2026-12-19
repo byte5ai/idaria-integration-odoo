@@ -209,7 +209,7 @@ export class OdooEntitySync {
   }
 
   /**
-   * Chart of accounts. Enables the accounting sub-agent to resolve codes like
+   * Chart of accounts. Enables the accounting helper to resolve codes like
    * "1400" or names like "Forderungen aus Lieferungen und Leistungen" via the
    * graph instead of a live Odoo call on every turn.
    */

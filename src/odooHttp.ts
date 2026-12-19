@@ -113,7 +113,7 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
  * `odoo_insecure_tls` used to switch TLS verification off through a private
  * `undici` agent, which the kernel's egress check does not see. That agent
  * is gone and the setting has no effect. A private CA is trusted per plugin
- * and host by the operator ("TLS trust" in the plugin's grants, ADR 0395),
+ * and host by the administrator ("TLS trust" in the plugin's grants, ADR 0395),
  * which keeps verification on.
  */
 export const INSECURE_TLS_RETIRED_WARNING =

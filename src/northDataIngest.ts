@@ -120,7 +120,7 @@ export class NorthDataIngest implements CompanyEnrichmentProvider {
   }
 
   /**
-   * Universal-search fallback. Returns the top few candidates so the LLM can
+   * Universal-search fallback. Returns the top few candidates so the model can
    * list them and ask the user to pick — per user-selected policy D7.
    */
   private async disambiguate(query: string): Promise<EnrichOutcome> {

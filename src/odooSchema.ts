@@ -25,9 +25,9 @@ import type { OdooReadToolDeps } from './odooReadTools.js';
 
 export const ODOO_SCHEMA_SERVICE_NAME = 'odoo.schema';
 
-/** The scope-locked sub-agent tool every whitelisted model is read through. */
+/** The scope-locked helper tool every whitelisted model is read through. */
 export const ODOO_EXECUTE_TOOL_NAME = 'odoo_execute';
-/** The orchestrator-level generic read tool (only when enabled). */
+/** The agent-level generic read tool (only when enabled). */
 export const ODOO_QUERY_TOOL_NAME = 'odoo_query';
 
 export interface OdooSchemaModel {

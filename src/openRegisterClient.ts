@@ -2,7 +2,7 @@ import type { OpenRegisterClientConfig } from './kernel-types.js';
 
 /**
  * Thin HTTP wrapper around the OpenRegister REST API. Same read-only shape
- * as the NorthData client: credentials in closure, payload decoding stays
+ * as the NorthData client: secrets in closure, payload decoding stays
  * `unknown` so a dedicated mapper can narrow responses with zod.
  *
  * Endpoints, base URL + auth scheme verified 2026-04 against:

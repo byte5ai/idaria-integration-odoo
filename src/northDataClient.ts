@@ -2,7 +2,7 @@ import type { NorthDataClientConfig } from './kernel-types.js';
 
 /**
  * Thin HTTP wrapper around the NorthData Data API. Same read-only shape as
- * ConfluenceClient: credentials live in closure, payload decoding stays
+ * ConfluenceClient: secrets live in closure, payload decoding stays
  * `unknown` so a dedicated mapper can narrow the response with zod.
  *
  * Endpoint set, verified against
@@ -103,7 +103,7 @@ interface NorthDataClientOptions {
 /**
  * Token-bucket rate limiter boiled down to the single-token case we need:
  * `awaitSlot()` resolves at most once per `minIntervalMs`. Per-process, which
- * is enough given the middleware runs one machine at a time in Fly. When we
+ * is enough given the kernel runs one machine at a time in Fly. When we
  * scale out horizontally the Premium quota will need a distributed limiter.
  */
 class PacedGate {

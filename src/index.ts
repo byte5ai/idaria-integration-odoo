@@ -1,7 +1,7 @@
 /**
  * @idaria/integration-odoo — public surface.
  *
- * This barrel re-exports the concrete classes + types the middleware kernel
+ * This barrel re-exports the concrete classes + types the kernel
  * currently constructs directly. The plugin's `plugin.ts` entry point (wired
  * in phase-2.2-ii) will eventually own all construction and publish services
  * via ServiceRegistry; until then the kernel in `src/index.ts` imports the
@@ -91,8 +91,8 @@ export {
 } from './agentToolkit.js';
 export type { OdooAgentToolkit } from './agentToolkit.js';
 
-// ADR 0421 — CRM scope: the `odoo.agentToolkit.crm@1` contract for the agent
-// plugin (`idaria-agent-odoo-crm`) and the guard, for tests and operators.
+// ADR 0421 — CRM scope: the `odoo.agentToolkit.crm@1` contract for the capability
+// plugin (`idaria-agent-odoo-crm`) and the guard, for tests and administrators.
 export { buildOdooCrmToolkit, isSameOdooDatabase } from './crm/crmToolkit.js';
 export type { OdooCrmAgentToolkit } from './crm/crmToolkit.js';
 export { createCrmWriteTools, CRM_NON_PERSONAL_FIELDS, CRM_TOOL_NAMES } from './crm/crmTools.js';

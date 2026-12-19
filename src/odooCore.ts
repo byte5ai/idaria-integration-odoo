@@ -40,7 +40,7 @@ export type OdooScope = 'accounting' | 'hr' | 'crm';
 export const SCOPE_ORDER: readonly OdooScope[] = ['accounting', 'hr', 'crm'];
 
 /**
- * Methods the sub-agent (and any legacy proxy caller) is allowed to invoke
+ * Methods the helper (and any legacy proxy caller) is allowed to invoke
  * via execute_kw. Anything outside this set is a write or control-flow
  * operation that must never reach Odoo.
  */
@@ -265,7 +265,7 @@ export interface OdooExecuteArgs {
 /**
  * Validates a request against the scope's whitelists + HR red-line rules and
  * runs it. Publishes EntityRefs on success (none for the HR scope or
- * `mail.message`, see `entityRefsOf`). Used by both the sub-agent toolkit
+ * `mail.message`, see `entityRefsOf`). Used by both the helper toolkit
  * and (historically) the HTTP proxy route — single source of truth.
  */
 export async function executeOdoo(

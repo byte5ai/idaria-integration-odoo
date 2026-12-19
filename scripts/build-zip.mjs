@@ -27,9 +27,9 @@
  *
  * `manifest.yaml`, `package.json` and `dist/` sit at the archive root — no
  * wrapping `<id>-<version>-package/` directory. Verified by unpacking the live
- * 0.2.0 artifact from the hub and diffing against this script's output.
+ * 0.2.0 artifact from the idaria Hub and diffing against this script's output.
  * The Telegram script nests its payload one level deeper; the two shapes are
- * not interchangeable, so this one is pinned to what the hub has always
+ * not interchangeable, so this one is pinned to what the idaria Hub has always
  * received from this package.
  */
 
@@ -54,7 +54,7 @@ if (!pkg.name || !pkg.version) {
 }
 
 // --- version drift guard ---------------------------------------------------
-// The version lives in two files and the hub reads the MANIFEST, not
+// The version lives in two files and the idaria Hub reads the MANIFEST, not
 // package.json. When they disagree, the published artifact carries a different
 // version than the repository believes it cut — which is how a release ends up
 // unattributable to a commit. Measured drift of exactly this kind is why the
@@ -67,7 +67,7 @@ if (!manifestVersion) {
 if (manifestVersion !== pkg.version) {
   throw new Error(
     `version drift: package.json says ${pkg.version}, manifest.yaml says ${manifestVersion}. ` +
-      'The hub reads the manifest — bump both.',
+      'The idaria Hub reads the manifest — bump both.',
   );
 }
 
@@ -122,7 +122,7 @@ for (const rel of REQUIRED_FILES) {
 // exact SDK pins are build inputs, not something a host should read or install.
 // (They used to point at sibling checkouts, `file:../odoo-bot/middleware/...`,
 // which embedded one machine's directory layout in a public artifact.)
-// Every artifact the hub has received so far was cut from the monorepo, whose
+// Every artifact the idaria Hub has received so far was cut from the monorepo, whose
 // package.json carried no devDependencies at all — so stripping them keeps the
 // output matching what has always been published instead of silently changing
 // it the first time a release is cut from this repo.
