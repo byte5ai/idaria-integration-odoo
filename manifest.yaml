@@ -19,9 +19,9 @@ identity:
 compat:
   # Lower bound = exact @idaria/plugin-api devDependency (ADR 0405 §8).
   # (Before: >=1.78.0, for the `capabilities[].side_effects` entries of 0.6.0.)
-  # 2.x: the kernel's glossary code names; builds against plugin-api 2.4.0.
+  # 2.x: the kernel's glossary code names; builds against plugin-api 2.6.0.
   # A 1.x kernel refuses this package; a 2.x kernel refuses a range that ends below 2.
-  core: ">=2.4.0 <3.0"
+  core: ">=2.6.0 <3.0"
   node: ">=20"
 
 lifecycle:
